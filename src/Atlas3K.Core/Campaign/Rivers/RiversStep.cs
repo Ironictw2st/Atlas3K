@@ -24,8 +24,8 @@ public sealed class RiversStep : ICampaignBuildStep
         var missing = new List<string>();
         // only the wide geometry samples the terrain (terrain_relative splines) and sizes the world uv from the lf map
         if (Wide(ctx) && !File.Exists(ctx.OutFile("lf_height_map.compressed_map"))) missing.Add("missing lf_height_map.compressed_map (run step 'rasters')");
+        // a map without rivers is valid: the step then writes nothing (see Run)
         if (!Directory.Exists(ctx.Paths.AkTerrainDir)) missing.Add($"missing {ctx.Paths.AkTerrainDir}");
-        else if (RiverLayers(ctx).Count == 0) missing.Add("no layer with ECRiverSpline entities in the AK map folder");
         return missing;
     }
 

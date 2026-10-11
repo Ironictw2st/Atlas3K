@@ -79,7 +79,7 @@ public static class HlpBuilder
             {
                 var a = R.Areas[i];
                 if (a.Type is not (0 or 3 or 4)) continue;
-                var aid = r | i << 9;
+                var aid = r | i << MapDataRegions.RegionBits;
                 var centre = a.Centre;
                 if (R.Settlement is { } s && regions.AreaMap[s.Y * W + s.X] == aid) centre = s;
                 var e = new Entry { Region = r, Aid = aid, Centre = centre.Y * W + centre.X, Type = a.Type, A = (uint)a.Id };

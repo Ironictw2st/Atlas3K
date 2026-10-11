@@ -11,13 +11,17 @@ public sealed class MapDataRegions
     public int Width { get; private init; }
     public int Height { get; private init; }
     public List<Region> Regions { get; } = [];
-    /// <summary>REGION_AREA_INDEX per hex (region | area &lt;&lt; 9), row-major; from MASKED_REGIONS_DATA's run-length array.</summary>
+    /// <summary>REGION_AREA_INDEX per hex (region | area &lt;&lt; RegionBits), row-major; from MASKED_REGIONS_DATA's run-length array.</summary>
     public ushort[] AreaMap { get; private init; } = [];
+
+    /// <summary>Region bits of an area index: 9 in CA's 3K map_data (511 regions at most); 10 for the extended-region
+    /// test layout (region | area &lt;&lt; 10, see map-data-reencode) a patched game reads.</summary>
+    public static int RegionBits { get; set; } = 9;
     /// <summary>World rectangle of the campaign map (THEATRES_AND_REGIONS_FOR_UI / CAMPAIGN_THEATRE: min, max).</summary>
     public (float X, float Y) WorldMin { get; private init; }
     public (float X, float Y) WorldMax { get; private init; }
 
-    public Area AreaOf(int areaIndex) => Regions[areaIndex & 0x1FF].Areas[areaIndex >> 9];
+    public Area AreaOf(int areaIndex) => Regions[areaIndex & ((1 << RegionBits) - 1)].Areas[areaIndex >> RegionBits];
 
     public sealed class Region
     {
