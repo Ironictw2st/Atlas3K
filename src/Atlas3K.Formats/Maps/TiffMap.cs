@@ -81,6 +81,40 @@ public static class TiffMap
         });
     }
 
+    /// <summary>A Terry tile Height map: one 32-bit float sample per pixel, LZW, 3 rows per strip (as Terry saves it).</summary>
+    public static void WriteFloat32(string path, int width, int height, float[] values)
+    {
+        WriteAtomically(path, temp =>
+        {
+            using var tif = Tiff.Open(temp, "w") ?? throw new IOException($"Cannot create {temp}");
+            SetCommon(tif, width, height, 32, Photometric.MINISBLACK, Compression.LZW, 3);
+            tif.SetField(TiffTag.SAMPLEFORMAT, SampleFormat.IEEEFP);
+            var row = new byte[width * 4];
+            for (var y = 0; y < height; y++)
+            {
+                Buffer.BlockCopy(values, y * width * 4, row, 0, row.Length);
+                tif.WriteScanline(row, y);
+            }
+        });
+    }
+
+    /// <summary>A Terry Blend8 map: <paramref name="channels"/> 8-bit samples per pixel (interleaved), LZW, one row per strip.</summary>
+    public static void WriteChannels8(string path, int width, int height, int channels, byte[] samples)
+    {
+        WriteAtomically(path, temp =>
+        {
+            using var tif = Tiff.Open(temp, "w") ?? throw new IOException($"Cannot create {temp}");
+            SetCommon(tif, width, height, 8, Photometric.MINISBLACK, Compression.LZW, 1);
+            tif.SetField(TiffTag.SAMPLESPERPIXEL, channels);
+            var row = new byte[width * channels];
+            for (var y = 0; y < height; y++)
+            {
+                Buffer.BlockCopy(samples, y * row.Length, row, 0, row.Length);
+                tif.WriteScanline(row, y);
+            }
+        });
+    }
+
     private static void SetCommon(Tiff tif, int width, int height, int bits, Photometric photometric, Compression compression, int rowsPerStrip = 0)
     {
         tif.SetField(TiffTag.IMAGEWIDTH, width);

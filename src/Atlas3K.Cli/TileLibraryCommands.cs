@@ -14,7 +14,7 @@ using Atlas3K.Formats.Maps;
 /// </summary>
 static class TileLibraryCommands
 {
-    public static readonly HashSet<string> Names = ["tile-list", "tile-info", "tile-preview"];
+    public static readonly HashSet<string> Names = ["tile-list", "tile-info", "tile-preview", "tile-decompile", "tile-db", "tile-finish"];
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -29,6 +29,9 @@ static class TileLibraryCommands
                 "tile-list" => List(db, args),
                 "tile-info" => Info(Library(paths, a), db, args.Positional(0, "tile folder (set/tile)"), args),
                 "tile-preview" => Preview(paths, Library(paths, a), db, args.Positional(0, "tile folder (set/tile)"), args),
+                "tile-db" => DbEntry(args),
+                "tile-finish" => Finish(args),
+                "tile-decompile" => Decompile(Library(paths, a), db, args.Positional(0, "tile folder (set/tile)"), args),
                 _ => throw new ArgumentException(command),
             };
             Console.WriteLine(result.ToJsonString(Indented));
@@ -126,6 +129,47 @@ static class TileLibraryCommands
     private static JsonArray MaskRows(CampaignTile t) =>
         new(Enumerable.Range(0, t.Height).Select(r => (JsonNode)t.Mask.Substring(r * t.Width, Math.Min(t.Width, t.Mask.Length - r * t.Width))).ToArray());
 
+/// <summary>
+    /// A compiled tile back to a Terry tile project in &lt;kit&gt;/raw_data/terrain/tiles/campaign/&lt;set&gt;/&lt;name&gt; plus its
+    /// tile database entry in working_data. --kit is required (nothing is written to a kit by default);
+    /// --as set/name writes a copy under another name.
+    /// </summary>
+    private static JsonNode Decompile(ModelLibrary lib, CampaignTileDatabase db, string folder, Args args)
+    {
+        var kit = args.Option("--kit") ?? throw new ArgumentException("--kit <assembly kit root> is required");
+        string? set = null, name = null;
+        if (args.Option("--as") is { } target)
+        {
+            var parts = target.Replace('\\', '/').Trim('/').Split('/');
+            if (parts.Length != 2) throw new ArgumentException("--as takes set/name");
+            (set, name) = (parts[0], parts[1]);
+        }
+        var r = TileDecompiler.Decompile(lib.Source, folder, kit, db, set, name, args.Flag("--overwrite"));
+        return new JsonObject
+        {
+            ["project"] = r.ProjectDir, ["terry"] = r.TerryFile, ["database_entry"] = r.DatabaseEntry,
+            ["files"] = new JsonArray(r.Files.Select(f => (JsonNode)f).ToArray()),
+            ["notes"] = new JsonArray(r.Notes.Select(n => (JsonNode)n).ToArray()),
+        };
+    }
+
+/// <summary>After BOB built a decompiled project: restore the database flags BOB rewrites (TileDecompiler.FinishBobBuild).</summary>
+    private static JsonNode Finish(Args args)
+    {
+        var kit = args.Option("--kit") ?? throw new ArgumentException("--kit <assembly kit root> is required");
+        var parts = args.Positional(0, "set/tile").Replace('\\', '/').Trim('/').Split('/');
+        if (parts.Length != 2) throw new ArgumentException("give set/tile");
+        var changed = TileDecompiler.FinishBobBuild(kit, parts[0], parts[1]);
+        return new JsonObject { ["restored"] = new JsonArray(changed.Select(c => (JsonNode)c).ToArray()) };
+    }
+
+    /// <summary>Every field of a tile database file (.bin path).</summary>
+    private static JsonNode DbEntry(Args args)
+    {
+        var t = CampaignTileRecord.Read(File.ReadAllBytes(args.Positional(0, "tile database .bin")));
+        return JsonSerializer.SerializeToNode(t, new JsonSerializerOptions { IncludeFields = true })!;
+    }
+
     private static JsonNode Preview(ProjectPaths paths, ModelLibrary lib, CampaignTileDatabase db, string folder, Args args)
     {
         double D(string name, double fallback) => args.Option(name) is { } s ? double.Parse(s, CultureInfo.InvariantCulture) : fallback;
@@ -151,7 +195,7 @@ static class TileLibraryCommands
 
     private sealed class Args(IEnumerable<string> raw)
     {
-        private static readonly string[] Flags = ["--props", "--no-ground", "--no-props", "--no-custom", "--no-river", "--land-mesh", "--top"];
+        private static readonly string[] Flags = ["--props", "--overwrite", "--no-ground", "--no-props", "--no-custom", "--no-river", "--land-mesh", "--top"];
         private readonly List<string> _a = raw.ToList();
 
         public string? Option(string name)

@@ -71,3 +71,40 @@ public class TileLibraryTests
         Assert.True(covered > 64 * 64 / 8, $"only {covered} pixels drawn");
     }
 }
+
+public class TileDecompilerTests
+{
+    private static readonly ProjectPaths Paths = TestKits.VanillaPaths;
+
+    /// <summary>A vanilla crossing back to a Terry tile project: maps sized (W+2)·D, the hf in the Height map's
+    /// crop, a layer with every prop, links in the cells and the database entry under the new name.</summary>
+    [Fact]
+    public void Crossing_DecompilesToTerryProject()
+    {
+        if (!Directory.Exists(Paths.GameDataDir)) return;
+        var lib = ModelLibrary.ForGame(Paths);
+        CampaignTileDatabase db;
+        try { db = TileMapValidator.LoadDatabase(Paths); } catch (Exception) { return; }
+        var kit = Directory.CreateTempSubdirectory("a3k_decompile").FullName;
+        try
+        {
+            var r = TileDecompiler.Decompile(lib.Source, "river_crossing_imperial/cross_1", kit, db, "river_crossing_imperial", "copy_1");
+            var project = Atlas3K.Core.Battle.Build.Meshes.TerryTileProject.Load(r.TerryFile);
+            Assert.Equal((2, 128), (project.TilesWide, project.TriangleDensity));
+            var field = project.HeightField(out var fw, out var fh);
+            Assert.Equal((257, 257), (fw, fh));
+            var original = TileContent.Load(lib.Source, "river_crossing_imperial/cross_1", db, 16);
+            for (var i = 0; i < field.Length; i += 997) Assert.Equal(original.Hf![i], field[i], 3);
+            var layer = File.ReadAllText(Directory.GetFiles(r.ProjectDir, "*.layer").Single());
+            Assert.Equal(29, System.Text.RegularExpressions.Regex.Matches(layer, "<ECPropMesh/>").Count);
+            var terry = File.ReadAllText(r.TerryFile);
+            Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(terry, "<link ").Count);
+            Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(terry, "<link_target ").Count);
+            var entry = CampaignTileRecord.Read(File.ReadAllBytes(r.DatabaseEntry));
+            Assert.Equal(("copy_1", "river_crossing_imperial"), (entry.Name, entry.TileSet));
+            Assert.Equal(@"terrain\tiles\campaign\river_crossing_imperial\copy_1\", entry.Variations[0].Location);
+            Assert.Equal(4, entry.Links.Count);
+        }
+        finally { Directory.Delete(kit, true); }
+    }
+}
