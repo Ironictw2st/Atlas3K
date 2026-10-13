@@ -41,27 +41,46 @@ public static class HfInfluenceMap
         return t / f4 * (1f - nb) + nb;
     }
 
-    public static float Value(int px, int py, int d, int w, int h)
+    public static float Value(int px, int py, int d, int w, int h) => Value(px, py, d, w, h, null);
+
+    /// <param name="valid">masked tiles: whether a sub-tile (cell x, cell y in this map's rows) is valid; null = every
+    /// cell of the tile. A pixel of an invalid cell is 0, and the neighbour flags are the neighbours' validity.</param>
+    public static float Value(int px, int py, int d, int w, int h, Func<int, int, bool>? valid)
     {
         if (!(px >= 0 && px < d * w && py >= 0 && py < d * h)) return 0f;
         int ix = px / d, iy = py / d;
-        float u = iy != 0 ? 1f : 0f, dn = iy != h - 1 ? 1f : 0f, l = ix != 0 ? 1f : 0f, r = ix != w - 1 ? 1f : 0f;
-        float tl = ix != 0 && iy != 0 ? 1f : 0f, tr = ix != w - 1 && iy != 0 ? 1f : 0f;
-        float bl = ix != 0 && iy != h - 1 ? 1f : 0f, br = ix != w - 1 && iy != h - 1 ? 1f : 0f;
-        if (tl == 0f && l == 1f && u == 1f) tl = 1f;
-        if (bl == 0f && l == 1f && dn == 1f) bl = 1f;
-        if (tr == 0f && r == 1f && u == 1f) tr = 1f;
-        if (br == 0f && r == 1f && dn == 1f) br = 1f;
-        if (l == 1f && u == 1f && tr == 1f && r == 0f) r = 1f;
-        else if (r == 1f && u == 1f && tl == 1f) { if (l == 0f) l = 1f; }
-        else if (l == 0f && ix > 0 && (tl == 1f || bl == 1f)) l = 1f;
-        if (r == 0f && ix < w - 1 && (tr == 1f || br == 1f)) r = 1f;
-        if (u == 0f && iy > 0 && (tl == 1f || tr == 1f)) u = 1f;
-        if (dn == 0f && iy < h - 1 && (bl == 1f || br == 1f)) dn = 1f;
-        if (tl == 0f && l != u) tl = 1f;
-        if (bl == 0f && l != dn) bl = 1f;
-        if (tr == 0f && r != u) tr = 1f;
-        if (br == 0f && r != dn) br = 1f;
+        var masked = valid is not null;
+        valid ??= (cx, cy) => cx >= 0 && cy >= 0 && cx < w && cy < h;
+        if (!valid(ix, iy)) return 0f;
+        float V(int cx, int cy) => valid(cx, cy) ? 1f : 0f;
+        float u = V(ix, iy - 1), dn = V(ix, iy + 1), l = V(ix - 1, iy), r = V(ix + 1, iy);
+        float tl = V(ix - 1, iy - 1), tr = V(ix + 1, iy - 1);
+        float bl = V(ix - 1, iy + 1), br = V(ix + 1, iy + 1);
+        // masked tiles: BOB applies only the last four corner rules (river/junction2_a: meshes identical to BOB)
+        if (!masked)
+        {
+            if (tl == 0f && l == 1f && u == 1f) tl = 1f;
+            if (bl == 0f && l == 1f && dn == 1f) bl = 1f;
+            if (tr == 0f && r == 1f && u == 1f) tr = 1f;
+            if (br == 0f && r == 1f && dn == 1f) br = 1f;
+        }
+        // These six can only act next to a masked-out sub-tile (on an unmasked tile l, r, u, dn are 0 only on the tile
+        // border, where the diagonals are 0 too); BOB's masked tiles match without them.
+        if (!masked)
+        {
+            if (l == 1f && u == 1f && tr == 1f && r == 0f) r = 1f;
+            else if (r == 1f && u == 1f && tl == 1f) { if (l == 0f) l = 1f; }
+            else if (l == 0f && ix > 0 && (tl == 1f || bl == 1f)) l = 1f;
+            if (r == 0f && ix < w - 1 && (tr == 1f || br == 1f)) r = 1f;
+            if (u == 0f && iy > 0 && (tl == 1f || tr == 1f)) u = 1f;
+            if (dn == 0f && iy < h - 1 && (bl == 1f || br == 1f)) dn = 1f;
+        }
+        {
+            if (tl == 0f && l != u) tl = 1f;
+            if (bl == 0f && l != dn) bl = 1f;
+            if (tr == 0f && r != u) tr = 1f;
+            if (br == 0f && r != dn) br = 1f;
+        }
         float lx = px - ix * d, ly = py - iy * d;
         var a = Edge(lx, bl, br, d);
         var b = Edge(lx, tl, tr, d);

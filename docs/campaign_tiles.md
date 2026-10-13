@@ -55,5 +55,16 @@ Not carried over: river splines (rivers are lost), custom meshes (cliffs; kept a
 | river meshes / wsmodels | identical | identical | battle river step with the campaign geometry path |
 | DB entry | identical (to BOB + finish) | identical | saved entry → v7/v10 + .terry size, mask, used channels, links |
 
-Open: masked tiles' per-cell skirts, density-4 tiles (BOB decimates their mesh LODs), link points in the influence
-map (vanilla keeps river-bed depth at link edges), river splines from compiled meshes, custom meshes, CHMF hf maps.
+Masked tiles (river/junction2_a at density 128, mountains_temperate/4x3 at density 4, both masked): meshes identical
+to BOB but for the uninitialised bytes, hf within 1 LSB (the 4x3 hf and every file of it identical). Rules:
+- steps: mesh log2(D) − 2 + lod, outfield (D == 128 ? 1 : 0) + 3 + lod, both capped at log2(D);
+- grid quads kept when any corner's cell (x / 128, (H·128 − z) / 128 as a north-first mask row) is valid;
+- skirts: per valid sub-tile in mask order (north first), per invalid neighbour (x−1, x+1, north, south) a (top copy,
+  10-lower copy) pair per field pixel of the edge (north-based pixel order), two triangles per step
+  min(2^shift, D) with BOB's per-edge winding (CampaignTileMeshes.MaskedGrid);
+- influence map: neighbour flags from the mask, invalid cells 0, only the last four corner rules apply;
+- uncovered hf pixels are 0; the material block holds the field extent in pixels (w − 1, h − 1);
+- no blend0: an unpainted Blend8, so no blend0 / normal.
+
+Open: link points in the influence map (vanilla keeps river-bed depth at link edges), river splines from compiled
+meshes, custom meshes, CHMF hf maps, densities other than 128 and 4.

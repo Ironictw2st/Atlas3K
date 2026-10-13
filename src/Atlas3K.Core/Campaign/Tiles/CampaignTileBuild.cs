@@ -25,8 +25,7 @@ namespace Atlas3K.Core.Campaign.Tiles;
 /// mask, texture channels and links (BOB's own rewrite also forces requires_infield_lodding and takes the .terry's
 /// normal_strength / no_offline_blend; this keeps the saved entry's).</item>
 /// </list>
-/// Not ported: masked tiles' skirts, link points in the hf influence map, custom meshes, and densities other than 128
-/// (density-4 mountain tiles: BOB decimates their mesh LODs instead of the fixed grids).
+/// Not ported: link points in the hf influence map, custom meshes; densities other than 128 and 4 are unchecked.
 /// </summary>
 public static class CampaignTileBuild
 {
@@ -49,8 +48,7 @@ public static class CampaignTileBuild
             SourceTileDir = source, OutTileDir = outTile, TileGeometryDir = rel, GameDataDir = gameDataDir,
         };
         var project = TerryTileProject.Load(ctx.TerryFile);
-        if (project.Masked) notes.Add("masked tile: the per-cell skirts of masked tiles are not ported (outer skirts only)");
-        if (project.TriangleDensity != 128) notes.Add($"triangle_density {project.TriangleDensity}: only 128 is checked against BOB");
+        if (project.TriangleDensity is not (128 or 4)) notes.Add($"triangle_density {project.TriangleDensity}: only 128 and 4 are checked against BOB");
         void Log(string s) { }
 
         new BattleBlendStep().Run(ctx, Log);

@@ -72,6 +72,9 @@ public static class TileDecompiler
             int hw = content.HfWidth, hh = content.HfHeight;
             if (hw != w * d + 1 || hh != h * d + 1)
                 notes.Add($"hf map is {hw}×{hh}, expected {w * d + 1}×{h * d + 1} for density {d}: resampled");
+            var mask = record.Mask;
+            Func<int, int, bool>? valid = mask.Length != w * h ? null
+                : (cx, cy) => cx >= 0 && cy >= 0 && cx < w && cy < h && mask[(h - 1 - cy) * w + cx] == '1';
             for (var r = 0; r < mapH; r++)
                 for (var c = 0; c < mapW; c++)
                 {
@@ -81,7 +84,7 @@ public static class TileDecompiler
                     // BOB multiplies the Height map by the hf influence map (warscape build_hf_influence_map: 1 inside,
                     // fading to 0 over the outer cells; field (r, c) uses Value(c + 1, r + 1)), and the compiled hf
                     // already holds that product: divide it back out where the fade leaves something to divide.
-                    var influence = Atlas3K.Core.Battle.Build.Bmd.HfInfluenceMap.Value((int)fc + 1, (int)fr + 1, d, w, h);
+                    var influence = Atlas3K.Core.Battle.Build.Bmd.HfInfluenceMap.Value((int)fc + 1, (int)fr + 1, d, w, h, valid);
                     height[r * mapW + c] = influence > 0.05f ? value / influence : value;
                 }
         }
@@ -111,7 +114,7 @@ public static class TileDecompiler
             for (var x = 0; x < mapW; x++)
             {
                 var o = (y * mapW + x) * 8;
-                if (b0 is null) { blend[o] = 255; continue; }
+                if (b0 is null) continue; // no blend0: an unpainted Blend8 (all 0), so BOB writes no blend0 / normal either
                 wts.Clear();
                 Pixel(b0, x, y, mapW, mapH, wts[..4]);
                 if (b1 is not null) Pixel(b1, x, y, mapW, mapH, wts[4..]);
