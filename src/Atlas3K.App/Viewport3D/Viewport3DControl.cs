@@ -1953,6 +1953,9 @@ public sealed class Viewport3DControl : Grid
 
     public string HoverTileText(double x, double z) => TileText(x, z);
 
+    /// <summary>The ground point under the mouse's last position, or null.</summary>
+    public Vector3? GroundUnderMouse() => GroundUnder(_mouse);
+
     private void OnHostMouseUp(MouseButton button, int x, int y)
     {
         var p = new Point(x, y);

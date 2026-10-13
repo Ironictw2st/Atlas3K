@@ -96,7 +96,8 @@ public sealed partial class SceneWindow : Window
             ("_Top view (2D)", () => _centre.SelectedIndex = 0, "Ctrl+1"),
             ("_3D view", () => _centre.SelectedIndex = 1, "Ctrl+2"),
             (null, null, null),
-            ("_Reference image (top view)…", () => ReferenceImage.ShowWindow(this, _view.Reference!, _paths.MapName), "")).Spot("scene.viewMenu"));
+            ("_Reference image (top view)…", () => ReferenceImage.ShowWindow(this, _view.Reference!, _paths.MapName), ""),
+            ("Open tile under mouse in tile _library", OpenTileUnderMouse, "Ctrl+T")).Spot("scene.viewMenu"));
         StandardMenus.AddTo(menu, this, _paths);
         DockPanel.SetDock(menu, Dock.Top);
         dock.Children.Add(menu);
@@ -341,12 +342,14 @@ public sealed partial class SceneWindow : Window
                 case Key.Delete: DeleteSelection(); break;
                 case Key.Escape: SetSelection([], SceneView.SelectMode.Replace); break;
                 case Key.F5: _ = LoadAsync(); break;
+                case Key.T when ctrl: OpenTileUnderMouse(); break;
             }
         };
         _view.MoveRequested += MoveSelection;
         _view.HoverChanged += p =>
         {
             _hover.Text = p is var (x, z) ? $"x {x:F2}  z {z:F2}" + _view3d.HoverTileText(x, z) : "";
+            if (p is not null) _lastHover2D = p;
             if (p is not null) Collab.CollabWindow.LastHover = p;
         };
         WireCollab();
@@ -388,6 +391,7 @@ public sealed partial class SceneWindow : Window
             case Key.P when ctrl: PlacePrefab(null); break;
             case Key.E when ctrl && !typing: ExpandSelection(); break;
             case Key.O when ctrl: OpenProject(); break;
+            case Key.T when ctrl && !typing: OpenTileUnderMouse(); break;
             case Key.S when ctrl: SaveAll(); break;
             case Key.F5: _ = LoadAsync(); break;
             case Key.Delete when !typing: DeleteSelection(); break;
@@ -926,4 +930,18 @@ public sealed partial class SceneWindow : Window
     }
 
     private static string F(double v) => LayerWriter.F(v);
+
+    private (double X, double Z)? _lastHover2D;
+
+    /// <summary>The placed tile under the mouse (3D: the ground point; 2D: the last hovered point) in the tile library.</summary>
+    private void OpenTileUnderMouse()
+    {
+        var at = Is3D ? _view3d.GroundUnderMouse() is { } g ? ((double)g.X, (double)g.Z) : ((double, double)?)null : _lastHover2D;
+        if (at is not var (x, z) || _model.TileAt(x, z) is not { } tile)
+        {
+            _status.Text = _model.Tiles.Count == 0 ? "No tiles loaded (Tiles ⓘ explains where tile_list.bin is looked for)." : "No placed tile under the mouse.";
+            return;
+        }
+        new TileLibraryWindow(_paths, tile.Path) { Owner = this }.Show();
+    }
 }
