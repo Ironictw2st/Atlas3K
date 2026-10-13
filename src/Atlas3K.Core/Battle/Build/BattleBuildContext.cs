@@ -59,7 +59,9 @@ public sealed class BattleBuildContext
     private readonly string? _BobTileDbDir;
 
     public string OutMapDir => Path.Combine(OutRoot, "terrain", "battles", MapId);
-    public string OutTileDir => Path.Combine(OutRoot, "terrain", "tiles", "battle", "_assembly_kit", Tile);
+    /// <summary>Where the tile's files go (campaign tile builds point it at terrain/tiles/campaign/&lt;set&gt;/&lt;tile&gt;).</summary>
+    public string OutTileDir { get => _OutTileDir ?? Path.Combine(OutRoot, "terrain", "tiles", "battle", "_assembly_kit", Tile); init => _OutTileDir = value; }
+    private readonly string? _OutTileDir;
     public string OutTileDbDir => Path.Combine(OutRoot, "terrain", "tiles", "battle", "_tile_database", "TILES");
 
     /// <summary>The tile database entry's file name stem: _assembly_kit_&lt;tile&gt;.</summary>

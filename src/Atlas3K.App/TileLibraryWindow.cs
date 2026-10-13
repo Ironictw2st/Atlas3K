@@ -32,13 +32,16 @@ public sealed class TileLibraryWindow : Window
     private readonly TextBlock _status = new() { Margin = new Thickness(8, 2, 8, 4), Foreground = Theme.Brush("DimText") };
     private ModelLibrary? _lib;
     private CampaignTileDatabase? _db;
+    private TileLibrary? _library;
+    private readonly Button _copyToKit, _build, _openFolder;
     private TextureArrays? _arrays;
     private TileContent? _current;
     private int _loadSeq;
 
-    private sealed record Entry(CampaignTile Tile, TileVariation Variation, string Folder)
+    private sealed record Entry(CampaignTile Tile, TileVariation Variation, string Folder, bool KitProject)
     {
-        public override string ToString() => $"{Tile.Name}   {Tile.Width}×{Tile.Height}{(Tile.Mask.Length > 0 ? " · masked" : "")}";
+        public override string ToString() =>
+            $"{Tile.Name}   {Tile.Width}×{Tile.Height}{(Tile.Mask.Length > 0 ? " · masked" : "")}{(KitProject ? " · kit project" : "")}";
     }
 
     private List<Entry> _entries = [];
@@ -76,6 +79,19 @@ public sealed class TileLibraryWindow : Window
         {
             if (_current is not null) Clipboard.SetText(_current.Folder);
         }, "Copy the tile's pack folder"));
+        _copyToKit = Theme.IconButton(Theme.Glyph.New, "Copy to kit as new tile…", (_, _) => CopyToKit(),
+            "Decompile this tile into an editable Terry tile project in the kit (raw_data/terrain/tiles/campaign/<set>/<name>) plus its tile database entry");
+        _build = Theme.IconButton(Theme.Glyph.Build, "Build with BOB", async (_, _) => await BuildAsync(),
+            "Compile the tile's kit project with the kit's BOB (TerryTile) into working_data, then show the result");
+        _openFolder = Theme.IconButton(Theme.Glyph.Folder, "Open project folder", (_, _) =>
+        {
+            if (_current is not null && _library?.ProjectFor(_current.Folder) is { } terry)
+                System.Diagnostics.Process.Start("explorer.exe", Path.GetDirectoryName(terry)!);
+        }, "Open the tile's Terry project folder in Explorer");
+        _build.IsEnabled = _openFolder.IsEnabled = false;
+        toolbar.Children.Add(_copyToKit);
+        toolbar.Children.Add(_build);
+        toolbar.Children.Add(_openFolder);
 
         var centre = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
@@ -134,11 +150,12 @@ public sealed class TileLibraryWindow : Window
         _status.Text = "Reading the campaign tile database…";
         try
         {
-            (_lib, _db, _arrays) = await Task.Run(() =>
+            (_library, _arrays) = await Task.Run(() =>
             {
-                var lib = ModelLibrary.ForGame(_paths, modPacks: _paths.ModPacks);
-                return (lib, TileMapValidator.LoadDatabase(_paths), TileScene.LoadArrays(_paths, lib));
+                var library = TileLibrary.Load(_paths, _paths.ModPacks);
+                return (library, TileScene.LoadArrays(_paths, library.Models));
             });
+            (_lib, _db) = (_library.Models, _library.Database);
         }
         catch (Exception ex)
         {
@@ -147,10 +164,13 @@ public sealed class TileLibraryWindow : Window
             return;
         }
         _entries = _db.Tiles
-            .SelectMany(t => t.Variations.Select(v => new Entry(t, v, TileContent.NormaliseFolder(v.Location))))
+            .SelectMany(t => t.Variations.Select(v => new Entry(t, v, TileContent.NormaliseFolder(v.Location),
+                _library.ProjectFor(v.Location) is not null)))
             .GroupBy(e => e.Folder, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .OrderBy(e => e.Tile.TileSet, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Tile.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        _sets.Items.Clear();
+        _climate.Items.Clear();
         _sets.Items.Add("(all tile sets)");
         foreach (var s in _entries.Select(e => e.Tile.TileSet).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
             _sets.Items.Add(s);
@@ -204,6 +224,7 @@ public sealed class TileLibraryWindow : Window
             });
             if (seq != _loadSeq) return;
             _current = tile;
+            _build.IsEnabled = _openFolder.IsEnabled = _library?.ProjectFor(tile.Folder) is not null;
             _view.Show(tile, meshes, reframe);
             ShowInfo(tile);
             _status.Text = $"{tile.Folder} · {meshes.Count} meshes · {tile.Props.Count} props" +
@@ -281,6 +302,94 @@ public sealed class TileLibraryWindow : Window
             _info.Children.Add(Theme.Header("Problems"));
             foreach (var p in t.Problems) _info.Children.Add(Line(p, "Warn"));
         }
+    }
+
+    /// <summary>Decompiles the shown tile into the kit as a new tile (set + name asked), then selects the copy.</summary>
+    private async void CopyToKit()
+    {
+        if (_current?.Tile is not { } tile || _library is null || _db is null) return;
+        var kit = _library.KitRoot;
+        if (!Directory.Exists(Path.Combine(kit, "raw_data")))
+        {
+            MessageBox.Show(this, $"No assembly kit at {kit} (Settings > folders).", Title);
+            return;
+        }
+        var dialog = new Window
+        {
+            Title = "Copy tile to the kit", Width = 520, SizeToContent = SizeToContent.Height, Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Theme.Brush("Panel"), Foreground = Theme.Brush("Text"),
+            ResizeMode = ResizeMode.NoResize,
+        };
+        var panel = new StackPanel { Margin = new Thickness(14) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Decompiles {_current.Folder} into a Terry tile project under\n{Path.Combine(kit, TileDecompiler.RawRoot)}\\<set>\\<name>\nand writes its tile database entry to working_data. Edit it in Terry or Atlas3K, then Build with BOB.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10),
+        });
+        panel.Children.Add(Label("Tile set (must be in _settings.bin)"));
+        var setBox = new ComboBox { Margin = new Thickness(0, 2, 0, 8) };
+        foreach (var ts in _db.TileSets) setBox.Items.Add(ts.Name);
+        setBox.SelectedItem = tile.TileSet;
+        panel.Children.Add(setBox);
+        panel.Children.Add(Label("New tile name"));
+        var nameBox = new TextBox { Text = tile.Name + "_copy", Margin = new Thickness(0, 2, 0, 10) };
+        panel.Children.Add(nameBox);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = "Copy", IsDefault = true, Padding = new Thickness(14, 3, 14, 3), Margin = new Thickness(0, 0, 6, 0) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(14, 3, 14, 3) };
+        ok.Click += (_, _) => dialog.DialogResult = true;
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        if (dialog.ShowDialog() != true) return;
+        var set = setBox.SelectedItem as string ?? tile.TileSet;
+        var name = nameBox.Text.Trim();
+        if (name.Length == 0 || name.Any(c => !(char.IsLetterOrDigit(c) || c == '_')))
+        {
+            MessageBox.Show(this, "Use letters, digits and _ only.", Title);
+            return;
+        }
+        var folder = _current.Folder;
+        var (source, db) = (_library.Models.Source, _db);
+        _status.Text = $"Decompiling {folder} → {set}/{name}…";
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                BobTileBuild.EnsureSettings(kit, () => source.TryRead(CampaignTileDatabase.PackFolder + "_settings.bin"));
+                return TileDecompiler.Decompile(source, folder, kit, db, set, name);
+            });
+            _status.Text = $"Wrote {result.ProjectDir}" + (result.Notes.Count > 0 ? " · " + string.Join("; ", result.Notes) : "");
+            await LoadLibraryAsync($"{set}/{name}");
+        }
+        catch (Exception ex) { _status.Text = "Copy failed: " + ex.Message; }
+    }
+
+    /// <summary>Builds the shown tile's kit project with BOB, then reloads it (the kit's working_data shows first).</summary>
+    private async Task BuildAsync()
+    {
+        if (_current is null || _library is null) return;
+        var parts = _current.Folder[TileContent.Root.Length..].Split('/');
+        if (parts.Length != 2) return;
+        var kit = _library.KitRoot;
+        if (Atlas3K.Core.Battle.BobBattleBuild.RunningBob(kit).Any(p => p.SameKit))
+        {
+            _status.Text = "BOB is already running for this kit: close it first.";
+            return;
+        }
+        _build.IsEnabled = false;
+        _status.Text = $"Building {parts[0]}/{parts[1]} with BOB…";
+        try
+        {
+            var r = await BobTileBuild.RunAsync(kit, parts[0], parts[1], TimeSpan.FromMinutes(5));
+            _status.Text = r.Ok
+                ? $"Built in {r.Duration.TotalSeconds:0.0}s: {string.Join(", ", r.Written.Distinct())}" + (r.Restored.Count > 0 ? $" · restored {r.Restored.Count} database flags" : "")
+                : r.TimedOut ? "BOB timed out (and was stopped)." : "BOB failed: " + (r.ErrorLog.Trim().Length > 0 ? r.ErrorLog.Trim() : r.Log[^Math.Min(400, r.Log.Length)..]);
+            if (r.Ok) await LoadLibraryAsync(_current.Folder);
+        }
+        catch (Exception ex) { _status.Text = "Build failed: " + ex.Message; }
+        finally { _build.IsEnabled = true; }
     }
 
     private void SavePng()

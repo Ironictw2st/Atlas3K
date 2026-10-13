@@ -1031,6 +1031,25 @@ def preview_tile(folder: str, yaw: float = 30, pitch: float = 40, top: bool = Fa
 
 
 @mcp.tool()
+def decompile_tile(folder: str, kit: str, as_tile: str | None = None, overwrite: bool = False) -> dict:
+    """Turn a compiled campaign tile ("set/tile") back into an editable Terry tile project in <kit>/raw_data/terrain/
+    tiles/campaign/<set>/<name> (Height + Blend8 TIFs, a .layer with every bmd prop/VFX, links in the .terry) plus its
+    tile database entry in working_data. as_tile="set/name" makes a new tile (the set must exist). kit is required:
+    use a test kit unless the user asked for their working kit."""
+    args = [folder, "--kit", kit]
+    if as_tile: args += ["--as", as_tile]
+    if overwrite: args.append("--overwrite")
+    return _assets("tile-decompile", *args)
+
+
+@mcp.tool()
+def build_tile(tile: str, kit: str) -> dict:
+    """Compile a kit campaign tile project ("set/tile") with that kit's BOB (TerryTile, headless, ~5 s) into
+    working_data, then restore the database flags BOB rewrites for decompiled projects. One BOB per kit at a time."""
+    return _assets("tile-build", tile, "--kit", kit)
+
+
+@mcp.tool()
 def check_project_assets(project: str | None = None, map_name: str = "3k_dlc07_main_map", ak_root: str | None = None,
                          mod_packs: list[str] | None = None, asset_roots: list[str] | None = None) -> dict:
     """Load every model a project's entities use (ECMesh / ECDecal model_path) and report the ones that fail or miss

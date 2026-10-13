@@ -14,7 +14,7 @@ using Atlas3K.Formats.Maps;
 /// </summary>
 static class TileLibraryCommands
 {
-    public static readonly HashSet<string> Names = ["tile-list", "tile-info", "tile-preview", "tile-decompile", "tile-db", "tile-finish"];
+    public static readonly HashSet<string> Names = ["tile-list", "tile-info", "tile-preview", "tile-decompile", "tile-db", "tile-finish", "tile-build"];
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -31,6 +31,7 @@ static class TileLibraryCommands
                 "tile-preview" => Preview(paths, Library(paths, a), db, args.Positional(0, "tile folder (set/tile)"), args),
                 "tile-db" => DbEntry(args),
                 "tile-finish" => Finish(args),
+                "tile-build" => BuildWithBob(args),
                 "tile-decompile" => Decompile(Library(paths, a), db, args.Positional(0, "tile folder (set/tile)"), args),
                 _ => throw new ArgumentException(command),
             };
@@ -161,6 +162,22 @@ static class TileLibraryCommands
         if (parts.Length != 2) throw new ArgumentException("give set/tile");
         var changed = TileDecompiler.FinishBobBuild(kit, parts[0], parts[1]);
         return new JsonObject { ["restored"] = new JsonArray(changed.Select(c => (JsonNode)c).ToArray()) };
+    }
+
+    /// <summary>Compiles a kit tile project with the kit's BOB (TerryTile), then restores the decompiled DB flags.</summary>
+    private static JsonNode BuildWithBob(Args args)
+    {
+        var kit = args.Option("--kit") ?? throw new ArgumentException("--kit <assembly kit root> is required");
+        var parts = args.Positional(0, "set/tile").Replace('\\', '/').Trim('/').Split('/');
+        if (parts.Length != 2) throw new ArgumentException("give set/tile");
+        var r = BobTileBuild.RunAsync(kit, parts[0], parts[1], TimeSpan.FromMinutes(5)).GetAwaiter().GetResult();
+        return new JsonObject
+        {
+            ["ok"] = r.Ok, ["timed_out"] = r.TimedOut, ["seconds"] = Math.Round(r.Duration.TotalSeconds, 1),
+            ["written"] = new JsonArray(r.Written.Distinct().Select(w => (JsonNode)w).ToArray()),
+            ["restored"] = new JsonArray(r.Restored.Select(w => (JsonNode)w).ToArray()),
+            ["error_log"] = r.ErrorLog.Trim(),
+        };
     }
 
     /// <summary>Every field of a tile database file (.bin path).</summary>

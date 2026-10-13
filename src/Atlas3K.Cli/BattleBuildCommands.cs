@@ -40,10 +40,19 @@ static class BattleBuildCommands
             }
             return 0;
         }
-        var pos = a.Where((v, i) => !v.StartsWith("--") && (i == 0 || a[i - 1] is not ("--out" or "--only" or "--tile" or "--corpus" or "--run"))).ToList();
+        var pos = a.Where((v, i) => !v.StartsWith("--") && (i == 0 || a[i - 1] is not ("--out" or "--only" or "--tile" or "--corpus" or "--run" or "--source-tile" or "--out-tile" or "--bob-tile"))).ToList();
         if (pos.Count < 2) { Console.Error.WriteLine("usage: build-battle <kit root> <map id> [--out dir] [--only a,b] [--compare] [--tile id]"); return 2; }
         var outRoot = Option(a, "--out") ?? Path.Combine("output", "battle_native", pos[1]);
         var ctx = new BattleBuildContext(pos[0], pos[1], outRoot) { TileId = Option(a, "--tile") ?? "" };
+        if (Option(a, "--source-tile") is { } sourceTile)
+            // any tile project folder (a campaign tile under raw_data/terrain/tiles/campaign/<set>/<tile>), its output
+            // folder and BOB's copy for --compare
+            ctx = new BattleBuildContext(pos[0], pos[1], outRoot)
+            {
+                TileId = ctx.TileId, SourceTileDir = sourceTile,
+                OutTileDir = Option(a, "--out-tile") ?? Path.Combine(outRoot, "tile"),
+                BobTileDir = Option(a, "--bob-tile") ?? ctx.BobTileDir,
+            };
         if (Option(a, "--corpus") is { } corpus)
         {
             // a parity-corpus case (<corpus>/<id>/src/{map,tile}, <corpus>/<id>/<run>/{map,tile,tile_db}) instead of the kit
