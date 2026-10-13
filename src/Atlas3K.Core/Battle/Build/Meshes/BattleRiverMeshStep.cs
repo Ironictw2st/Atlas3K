@@ -29,7 +29,7 @@ public sealed class BattleRiverMeshStep : IBattleBuildStep
         var rivers = LayerFiles(terry).SelectMany(RiverBuilder.ReadLayer).ToList();
         var riverMaterial = (string?)XDocument.Load(terry).Descendants("data").Attributes("river_material").FirstOrDefault() ?? "";
         Directory.CreateDirectory(ctx.OutTileDir);
-        var geometryDir = $"terrain/tiles/battle/_assembly_kit/{Path.GetFileName(ctx.OutTileDir)}";
+        var geometryDir = ctx.TileGeometryDir;
         var bounds = (0f, 0f, project.TilesWide * TileWorldSize, project.TilesHigh * TileWorldSize);
         foreach (var stem in new[] { "outfield_river_mesh", "river_mesh" })
         {

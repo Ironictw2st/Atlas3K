@@ -62,6 +62,9 @@ public sealed class BattleBuildContext
     /// <summary>Where the tile's files go (campaign tile builds point it at terrain/tiles/campaign/&lt;set&gt;/&lt;tile&gt;).</summary>
     public string OutTileDir { get => _OutTileDir ?? Path.Combine(OutRoot, "terrain", "tiles", "battle", "_assembly_kit", Tile); init => _OutTileDir = value; }
     private readonly string? _OutTileDir;
+    /// <summary>The tile folder as the game sees it, for wsmodel geometry paths (campaign: terrain/tiles/campaign/&lt;set&gt;/&lt;tile&gt;).</summary>
+    public string TileGeometryDir { get => _TileGeometryDir ?? $"terrain/tiles/battle/_assembly_kit/{Path.GetFileName(OutTileDir)}"; init => _TileGeometryDir = value; }
+    private readonly string? _TileGeometryDir;
     public string OutTileDbDir => Path.Combine(OutRoot, "terrain", "tiles", "battle", "_tile_database", "TILES");
 
     /// <summary>The tile database entry's file name stem: _assembly_kit_&lt;tile&gt;.</summary>

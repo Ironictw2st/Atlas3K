@@ -33,7 +33,7 @@ public sealed class TileLibraryWindow : Window
     private ModelLibrary? _lib;
     private CampaignTileDatabase? _db;
     private TileLibrary? _library;
-    private readonly Button _copyToKit, _build, _openFolder;
+    private readonly Button _copyToKit, _build, _buildNative, _openFolder;
     private TextureArrays? _arrays;
     private TileContent? _current;
     private int _loadSeq;
@@ -83,14 +83,17 @@ public sealed class TileLibraryWindow : Window
             "Decompile this tile into an editable Terry tile project in the kit (raw_data/terrain/tiles/campaign/<set>/<name>) plus its tile database entry");
         _build = Theme.IconButton(Theme.Glyph.Build, "Build with BOB", async (_, _) => await BuildAsync(),
             "Compile the tile's kit project with the kit's BOB (TerryTile) into working_data, then show the result");
+        _buildNative = Theme.IconButton(Theme.Glyph.Build, "Build (native)", async (_, _) => await BuildNativeAsync(),
+            "Compile the tile's kit project with Atlas3K's own campaign tile build (no BOB) into the kit's working_data");
         _openFolder = Theme.IconButton(Theme.Glyph.Folder, "Open project folder", (_, _) =>
         {
             if (_current is not null && _library?.ProjectFor(_current.Folder) is { } terry)
                 System.Diagnostics.Process.Start("explorer.exe", Path.GetDirectoryName(terry)!);
         }, "Open the tile's Terry project folder in Explorer");
-        _build.IsEnabled = _openFolder.IsEnabled = false;
+        _build.IsEnabled = _buildNative.IsEnabled = _openFolder.IsEnabled = false;
         toolbar.Children.Add(_copyToKit);
         toolbar.Children.Add(_build);
+        toolbar.Children.Add(_buildNative);
         toolbar.Children.Add(_openFolder);
 
         var centre = new DockPanel();
@@ -224,7 +227,7 @@ public sealed class TileLibraryWindow : Window
             });
             if (seq != _loadSeq) return;
             _current = tile;
-            _build.IsEnabled = _openFolder.IsEnabled = _library?.ProjectFor(tile.Folder) is not null;
+            _build.IsEnabled = _buildNative.IsEnabled = _openFolder.IsEnabled = _library?.ProjectFor(tile.Folder) is not null;
             _view.Show(tile, meshes, reframe);
             ShowInfo(tile);
             _status.Text = $"{tile.Folder} · {meshes.Count} meshes · {tile.Props.Count} props" +
@@ -390,6 +393,28 @@ public sealed class TileLibraryWindow : Window
         }
         catch (Exception ex) { _status.Text = "Build failed: " + ex.Message; }
         finally { _build.IsEnabled = true; }
+    }
+
+    /// <summary>The native campaign tile build (CampaignTileBuild) into the kit's working_data, then reload.</summary>
+    private async Task BuildNativeAsync()
+    {
+        if (_current is null || _library is null) return;
+        var parts = _current.Folder[TileContent.Root.Length..].Split('/');
+        if (parts.Length != 2) return;
+        var kit = _library.KitRoot;
+        _buildNative.IsEnabled = false;
+        _status.Text = $"Building {parts[0]}/{parts[1]} natively…";
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var gameData = _paths.GameDataDir;
+            var models = _library.Models;
+            var r = await Task.Run(() => CampaignTileBuild.Build(kit, parts[0], parts[1], Path.Combine(kit, "working_data"), gameData, models));
+            _status.Text = $"Built natively in {sw.Elapsed.TotalSeconds:0.0}s: {r.Files.Count} files" + (r.Notes.Count > 0 ? " · " + string.Join("; ", r.Notes) : "");
+            await LoadLibraryAsync(_current.Folder);
+        }
+        catch (Exception ex) { _status.Text = "Native build failed: " + ex.Message; }
+        finally { _buildNative.IsEnabled = true; }
     }
 
     private void SavePng()

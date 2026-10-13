@@ -530,10 +530,16 @@ public sealed partial class SceneWindow
                 // optional game look (1/0) and time of day
                 _view3d.GameLookOn = Col("look", 0) > 0;
                 _view3d.TimeOfDay = Col("time", 16);
-                _view3d.FogScale = Col("fog", 0.1f);
-                _view3d.Exposure = Col("exposure", 1);
-                _view3d.Atmosphere = Col("atmosphere", 1);
-                _view3d.AmbientScale = Col("ambient", 0.6f);
+                _view3d.FogScale = Col("fog", 0.05f);
+                _view3d.Exposure = Col("exposure", 0.55f);
+                _view3d.Atmosphere = Col("atmosphere", 2.5f);
+                _view3d.AmbientScale = Col("ambient", 0.35f);
+                if (head.IndexOf("season") is var si and >= 0 && si < f.Length && f[si].Length > 0 && _model.Season != "season_" + f[si])
+                {
+                    _model.Season = "season_" + f[si];
+                    _view3d.Refresh();
+                    for (var wait = 0; wait < 600 && !(_view3d.SeasonReady && _view3d.TileMeshesReady); wait++) { _view3d.Invalidate(); await Task.Delay(100); }
+                }
                 _view3d.Invalidate();
                 for (var wait = 0; wait < 40 && !_view3d.ModelsSettled; wait++) await Task.Delay(100);
                 await Task.Delay(200);

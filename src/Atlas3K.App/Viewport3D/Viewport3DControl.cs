@@ -1223,14 +1223,17 @@ public sealed class Viewport3DControl : Grid
     public bool GameLookOn { get; set; }
     /// <summary>Hours (0–24) for the game look; the campaign's default is 16.</summary>
     public float TimeOfDay { get; set; } = 16;
-    /// <summary>Exposure multiplier on top of the environment's tone mapping.</summary>
-    public float Exposure { get; set; } = 1;
+    /// <summary>Exposure multiplier on top of the environment's tone mapping. Defaults (exposure 0.55, fog 0.05,
+    /// atmosphere 2.5, ambient 0.35) calibrated 2026-10-13 on in-game autumn shots of the 190E map: mean luminance
+    /// 0.175 vs 0.172, R/G 1.43 vs 1.55, saturation 0.44 vs 0.47; the game's extra contrast comes from shadows and
+    /// full-size forests, which the viewport does not draw yet.</summary>
+    public float Exposure { get; set; } = 0.55f;
     /// <summary>Fog distance units per world unit (calibration: the env groups' densities against our world scale).</summary>
-    public float FogScale { get; set; } = 0.1f;
+    public float FogScale { get; set; } = 0.05f;
     /// <summary>Sun path through the atmosphere (warms and dims low sun), see GameLook.From.</summary>
-    public float Atmosphere { get; set; } = 1;
+    public float Atmosphere { get; set; } = 2.5f;
     /// <summary>Stale ambient cubes are scaled by this.</summary>
-    public float AmbientScale { get; set; } = 0.6f;
+    public float AmbientScale { get; set; } = 0.35f;
     /// <summary>Why the game look fell back to the defaults (no environment found), or null.</summary>
     public string? GameLookNote => _lookSource?.Error;
 

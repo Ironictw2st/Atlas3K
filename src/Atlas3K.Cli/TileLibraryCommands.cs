@@ -14,7 +14,7 @@ using Atlas3K.Formats.Maps;
 /// </summary>
 static class TileLibraryCommands
 {
-    public static readonly HashSet<string> Names = ["tile-list", "tile-info", "tile-preview", "tile-decompile", "tile-db", "tile-finish", "tile-build"];
+    public static readonly HashSet<string> Names = ["tile-list", "tile-info", "tile-preview", "tile-decompile", "tile-db", "tile-finish", "tile-build", "tile-mesh-dump", "tile-native", "tile-build-native"];
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -32,6 +32,9 @@ static class TileLibraryCommands
                 "tile-db" => DbEntry(args),
                 "tile-finish" => Finish(args),
                 "tile-build" => BuildWithBob(args),
+                "tile-mesh-dump" => MeshDump(args),
+                "tile-native" => Native(args),
+                "tile-build-native" => BuildNative(paths, args),
                 "tile-decompile" => Decompile(Library(paths, a), db, args.Positional(0, "tile folder (set/tile)"), args),
                 _ => throw new ArgumentException(command),
             };
@@ -180,6 +183,147 @@ static class TileLibraryCommands
         };
     }
 
+    /// <summary>
+    /// The whole native campaign tile build (CampaignTileBuild) of a kit project into --out (default a temp folder;
+    /// --to-working-data writes into the kit's working_data like BOB). --compare byte-compares every file with the
+    /// kit's working_data copies (a BOB build), masking nothing.
+    /// </summary>
+    private static JsonNode BuildNative(ProjectPaths paths, Args args)
+    {
+        var kit = args.Option("--kit") ?? throw new ArgumentException("--kit <assembly kit root> is required");
+        var parts = args.Positional(0, "set/tile").Replace('\\', '/').Trim('/').Split('/');
+        if (parts.Length != 2) throw new ArgumentException("give set/tile");
+        var outRoot = args.Flag("--to-working-data") ? Path.Combine(kit, "working_data")
+            : args.Option("--out") ?? Path.Combine(Path.GetTempPath(), "atlas3k_tile_build", parts[0] + "_" + parts[1]);
+        var r = CampaignTileBuild.Build(kit, parts[0], parts[1], outRoot, paths.GameDataDir);
+        var node = new JsonObject
+        {
+            ["out"] = r.OutTileDir, ["database_entry"] = r.DatabaseEntry,
+            ["files"] = new JsonArray(r.Files.Select(f => (JsonNode)f).ToArray()),
+            ["notes"] = new JsonArray(r.Notes.Select(n => (JsonNode)n).ToArray()),
+        };
+        if (args.Flag("--compare"))
+        {
+            var bobTile = Path.Combine(kit, "working_data", "terrain", "tiles", "campaign", parts[0], parts[1]);
+            var cmp = new JsonObject();
+            foreach (var f in r.Files.Append("../_tile_database/" + Path.GetFileName(r.DatabaseEntry)))
+            {
+                var mine = f.StartsWith("../") ? r.DatabaseEntry : Path.Combine(r.OutTileDir, f);
+                var bob = f.StartsWith("../") ? Path.Combine(kit, TileDecompiler.DatabaseRoot, Path.GetFileName(r.DatabaseEntry)) : Path.Combine(bobTile, f);
+                if (!File.Exists(bob)) { cmp[f] = "no BOB copy"; continue; }
+                var x = File.ReadAllBytes(mine);
+                var y = File.ReadAllBytes(bob);
+                var diff = Enumerable.Range(0, Math.Min(x.Length, y.Length)).Count(i => x[i] != y[i]) + Math.Abs(x.Length - y.Length);
+                cmp[f] = diff == 0 ? "identical" : $"{diff} bytes differ ({x.Length} vs {y.Length})";
+            }
+            foreach (var f in Directory.Exists(bobTile) ? Directory.GetFiles(bobTile).Select(Path.GetFileName) : [])
+                if (!r.Files.Contains(f!)) cmp[f!] = "only in BOB's build";
+            node["compare"] = cmp;
+        }
+        return node;
+    }
+
+    /// <summary>Native campaign tile meshes from a Terry tile project folder (--out dir), compared with --bob dir.</summary>
+    private static JsonNode Native(Args args)
+    {
+        var dir = args.Positional(0, "tile project folder");
+        var terry = Directory.GetFiles(dir, "*.terry").Single();
+        var project = Atlas3K.Core.Battle.Build.Meshes.TerryTileProject.Load(terry);
+        var outDir = args.Option("--out") ?? Path.Combine(Path.GetTempPath(), "atlas3k_tile_native");
+        CampaignTileMeshes.HalfPositions = args.Flag("--half");
+        Directory.CreateDirectory(outDir);
+        var result = new JsonObject();
+        foreach (var (mode, file) in new[] { (Atlas3K.Core.Battle.Build.Meshes.BattleTileMeshBuilder.Mode.Outfield, "outfield_mesh.rigid_model_v2"),
+                                             (Atlas3K.Core.Battle.Build.Meshes.BattleTileMeshBuilder.Mode.Mesh, "mesh.rigid_model_v2") })
+        {
+            var bytes = CampaignTileMeshes.Build(project, mode);
+            File.WriteAllBytes(Path.Combine(outDir, file), bytes);
+            var node = new JsonObject { ["bytes"] = bytes.Length };
+            if (args.Option("--bob") is { } bob && File.Exists(Path.Combine(bob, file)))
+            {
+                var other = File.ReadAllBytes(Path.Combine(bob, file));
+                var diff = Enumerable.Range(0, Math.Min(bytes.Length, other.Length)).Where(i => bytes[i] != other[i]).ToList();
+                node["bob_bytes"] = other.Length;
+                node["differing_bytes"] = diff.Count + Math.Abs(bytes.Length - other.Length);
+                node["first_diffs"] = new JsonArray(diff.Take(16).Select(i => (JsonNode)$"0x{i:x}").ToArray());
+            }
+            result[file] = node;
+        }
+        // bmd_data.bin from the project's layer(s)
+        {
+            var packs = Atlas3K.Formats.Packs.PackSet.OpenVanilla(Atlas3K.Core.Defaults.GameData);
+            var models = Atlas3K.Core.Assets.ModelLibrary.ForGame(new Atlas3K.Core.ProjectPaths());
+            var builder = new Atlas3K.Core.Campaign.Props.GlobalPropsBuilder(packs, project.TilesWide * 128, project.TilesHigh * 128);
+            var layer = Directory.GetFiles(dir, "*.layer").Single();
+            var kitRaw = Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "..", ".."));
+            var catalog = Atlas3K.Core.Battle.Build.Bmd.BmdMetaCatalog.FromKit(kitRaw, campaign: true);
+            var bmd = builder.BuildTileBody("tile", layer, catalog.Types, catalog.Checksum,
+                path => models.Load(path)?.Lods.SelectMany(l => l).Any(m => m.TerrainOffset > 0) == true ? "BHM_CUSTOM_VERTEX_OFFSETTING" : null);
+            File.WriteAllBytes(Path.Combine(outDir, "bmd_data.bin"), bmd);
+            var node = new JsonObject { ["bytes"] = bmd.Length, ["notes"] = new JsonArray(builder.Notes.Select(n => (JsonNode)n).ToArray()) };
+            if (args.Option("--bob") is { } bd && File.Exists(Path.Combine(bd, "bmd_data.bin")))
+            {
+                var other = File.ReadAllBytes(Path.Combine(bd, "bmd_data.bin"));
+                node["bob_bytes"] = other.Length;
+                node["identical"] = other.AsSpan().SequenceEqual(bmd);
+                node["first_diff"] = Enumerable.Range(0, Math.Min(bmd.Length, other.Length)).FirstOrDefault(i => bmd[i] != other[i], -1);
+                var x = Atlas3K.Formats.Props.BmdBody.Parse(bmd);
+                var y = Atlas3K.Formats.Props.BmdBody.Parse(other);
+                string Sec(string n, List<byte[]> l1, List<byte[]> l2)
+                {
+                    var i = Enumerable.Range(0, Math.Min(l1.Count, l2.Count)).FirstOrDefault(k => !l1[k].AsSpan().SequenceEqual(l2[k]), -1);
+                    var detail = i < 0 ? "" : $" first diff record {i} ({l1[i].Length} vs {l2[i].Length} bytes, at +{Enumerable.Range(0, Math.Min(l1[i].Length, l2[i].Length)).FirstOrDefault(k => l1[i][k] != l2[i][k], -1)})";
+                    return $"{n}: {l1.Count} vs {l2.Count}{detail}";
+                }
+                node["sections"] = new JsonArray(
+                    (JsonNode)$"paths: {string.Join("|", x.PropPaths)} vs {string.Join("|", y.PropPaths)}",
+                    Sec("props", x.Props, y.Props), Sec("vfx", x.Vfx, y.Vfx), Sec("lights", x.PointLights, y.PointLights),
+                    Sec("sounds", x.Sounds, y.Sounds), Sec("scenes", x.CompositeScenes, y.CompositeScenes), Sec("probes", x.LightProbes, y.LightProbes),
+                    Sec("poly", x.PolyMeshes, y.PolyMeshes), $"trailing {x.Trailing.Length} vs {y.Trailing.Length}");
+            }
+            result["bmd_data.bin"] = node;
+        }
+        if (args.Option("--bob") is { } bobDir && File.Exists(Path.Combine(bobDir, "hf_height_map.compressed_map")))
+        {
+            var bob = File.ReadAllBytes(Path.Combine(bobDir, "hf_height_map.compressed_map"));
+            var hf = new JsonObject();
+            foreach (var mode in new[] { Atlas3K.Core.Battle.Build.Meshes.BattleTileMeshBuilder.Mode.Mesh, Atlas3K.Core.Battle.Build.Meshes.BattleTileMeshBuilder.Mode.Outfield })
+                for (var lod = 0; lod < 3; lod++)
+                {
+                    var mine = CampaignTileMeshes.HfMap(project, mode, lod);
+                    var same = mine.Length == bob.Length && mine.AsSpan().SequenceEqual(bob);
+                    hf[$"{mode}{lod}"] = same ? "identical" : $"{mine.Length} vs {bob.Length} bytes";
+                    File.WriteAllBytes(Path.Combine(outDir, $"hf_{mode}{lod}.compressed_map"), mine);
+                    if (same) File.WriteAllBytes(Path.Combine(outDir, "hf_height_map.compressed_map"), mine);
+                }
+            result["hf_height_map"] = hf;
+        }
+        return result;
+    }
+
+    /// <summary>A tile mesh file's LODs: distances, vertices (x, y, z) and indices (research: native campaign meshes).</summary>
+    private static JsonNode MeshDump(Args args)
+    {
+        var path = args.Positional(0, ".rigid_model_v2 path");
+        var bytes = File.ReadAllBytes(path);
+        var model = Atlas3K.Formats.Models.RigidModel.Read(bytes);
+        var max = int.Parse(args.Option("--max") ?? "100000", CultureInfo.InvariantCulture);
+        return new JsonObject
+        {
+            ["bytes"] = bytes.Length,
+            ["lods"] = new JsonArray(model.Lods.Select((l, i) => (JsonNode)new JsonObject
+            {
+                ["lod"] = i,
+                ["meshes"] = new JsonArray(l.Meshes.Select(m => (JsonNode)new JsonObject
+                {
+                    ["vertices"] = m.VertexCount, ["indices"] = m.Indices.Length,
+                    ["positions"] = new JsonArray(m.Positions.Take(max * 3).Select(p => (JsonNode)Math.Round(p, 4)).ToArray()),
+                    ["index_list"] = new JsonArray(m.Indices.Take(max).Select(p => (JsonNode)(int)p).ToArray()),
+                }).ToArray()),
+            }).ToArray()),
+        };
+    }
+
     /// <summary>Every field of a tile database file (.bin path).</summary>
     private static JsonNode DbEntry(Args args)
     {
@@ -212,7 +356,7 @@ static class TileLibraryCommands
 
     private sealed class Args(IEnumerable<string> raw)
     {
-        private static readonly string[] Flags = ["--props", "--overwrite", "--no-ground", "--no-props", "--no-custom", "--no-river", "--land-mesh", "--top"];
+        private static readonly string[] Flags = ["--props", "--half", "--compare", "--to-working-data", "--overwrite", "--no-ground", "--no-props", "--no-custom", "--no-river", "--land-mesh", "--top"];
         private readonly List<string> _a = raw.ToList();
 
         public string? Option(string name)

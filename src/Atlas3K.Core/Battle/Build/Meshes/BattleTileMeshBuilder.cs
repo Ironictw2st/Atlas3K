@@ -36,13 +36,14 @@ public static class BattleTileMeshBuilder
     /// <param name="tilesW">Tile size in cells (TILE_DATABASE_TILE width/height).</param>
     /// <param name="angleFactor">conversion_params triangle_decimation_angle_factors0 (degrees).</param>
     /// <param name="protection">The protection map (mesh only), or null.</param>
+    /// <param name="stepShift">The quad step as a power of two, instead of the mode's (campaign tiles: fixed grids).</param>
     public static Result Build(float[] field, int w, int h, int density, int tilesW, int tilesH, float normalStrength,
                                Mode mode, float angleFactor, bool optimise = true, Func<int, int, bool>? cellValid = null,
-                               (float[] Values, int W, int H)? protection = null)
+                               (float[] Values, int W, int H)? protection = null, int? stepShift = null)
     {
         if (mode == Mode.Shadow) return new Result([], [], 0);
         var coarse = mode != Mode.Mesh;
-        var lodShift = coarse ? (density == 0x80 ? 1 : 0) + 3 : 0;
+        var lodShift = stepShift ?? (coarse ? (density == 0x80 ? 1 : 0) + 3 : 0);
         var spacing = coarse ? OutfieldFixedVertexInterval : InfieldFixedVertexInterval;
         var edgeLattice = coarse ? 0x800 : 8;
         var f = 128f / density;

@@ -77,7 +77,12 @@ public static class TileDecompiler
                 {
                     // field index of this map pixel, clamped into the hf
                     double fr = Math.Clamp(r - (d + 1), 0, h * d), fc = Math.Clamp(c - (d + 1), 0, w * d);
-                    height[r * mapW + c] = Sample(hf, hw, hh, fc / (w * d) * (hw - 1), fr / (h * d) * (hh - 1));
+                    var value = Sample(hf, hw, hh, fc / (w * d) * (hw - 1), fr / (h * d) * (hh - 1));
+                    // BOB multiplies the Height map by the hf influence map (warscape build_hf_influence_map: 1 inside,
+                    // fading to 0 over the outer cells; field (r, c) uses Value(c + 1, r + 1)), and the compiled hf
+                    // already holds that product: divide it back out where the fade leaves something to divide.
+                    var influence = Atlas3K.Core.Battle.Build.Bmd.HfInfluenceMap.Value((int)fc + 1, (int)fr + 1, d, w, h);
+                    height[r * mapW + c] = influence > 0.05f ? value / influence : value;
                 }
         }
         else if (content.Files.Any(x => x.Name == "hf_height_map.data" && x.Bytes > 0))

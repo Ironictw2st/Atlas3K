@@ -315,6 +315,10 @@ public sealed class BmdBody
 
     /// <summary>empireutility BMD_META_TAG_COLLECTION::add_available_meta_data: every enum value, in preamble order,
     /// mixed into a u32 (0 without enum types). Matches all 20 distinct type lists in BOB's main190 global_props.</summary>
+    /// <summary>The checksum to write instead of the one over the listed values (campaign tile bodies: BOB mixes the
+    /// catalog's values in DB record order while listing them grouped by type).</summary>
+    public uint? ChecksumOverride { get; set; }
+
     private uint MetaTagChecksum()
     {
         uint h = 0;
@@ -349,7 +353,7 @@ public sealed class BmdBody
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         w.Write(t, 0, 12);                                    // FASTBIN0, u16 version, u16
-        w.Write(MetaTagChecksum());                           // BMD_META_TAG_COLLECTION::checksum
+        w.Write(ChecksumOverride ?? MetaTagChecksum());       // BMD_META_TAG_COLLECTION::checksum
         w.Write(EnumTypes.Count);
         foreach (var (name, first, count) in EnumTypes)
         {

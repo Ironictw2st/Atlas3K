@@ -273,7 +273,8 @@ public sealed class Renderer3D : IDisposable
             if (GameLook())
             {
                 // Lit like the game's water (rough 0.05, F0 0.04): the depth colour as albedo, Fresnel sky reflection.
-                float3 lit = GameLit(ToLinear(c) * 1.6, float3(0, 1, 0));
+                // in game the water reads near-black navy (calibrated on in-game shots): the depth colour, darkened
+                float3 lit = GameLit(ToLinear(c) * 0.7, float3(0, 1, 0));
                 float fr = 0.04 + 0.96 * pow(1 - saturate(v.y), 5);
                 lit = lerp(lit, SkyRadiance(reflect(-v, float3(0, 1, 0))), fr);
                 return float4(Finish(lit, wpos), saturate(max(a, fr)));

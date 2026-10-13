@@ -144,6 +144,50 @@ public sealed class GlobalPropsBuilder
         return entries;
     }
 
+    /// <summary>
+    /// A campaign tile's bmd_data.bin: every object of the tile's layer in ONE body (no quadtree cells or season
+    /// buckets), in the order the global bodies use (kind, decals first, ascending entity id).
+    /// </summary>
+    /// <param name="catalog">every campaign enum type with its values (BOB lists all of them, and all five season codes,
+    /// in a tile body's preamble: bmd_export_types of the is_campaign bmd_layer_groups, DB record order)</param>
+    public byte[] BuildTileBody(string mapName, string layerPath, IReadOnlyList<(string Type, List<string> Values)>? catalog = null,
+                                uint? checksum = null, Func<string, string?>? heightMode = null)
+    {
+        var body = BmdBody.Dynamic(_t.Framing);
+        body.ChecksumOverride = checksum;
+        if (catalog is not null)
+        {
+            body.TypeCatalog = catalog.Select(c => (c.Type, (IReadOnlyList<string>)c.Values)).ToList();
+            foreach (var (type, values) in catalog)
+            {
+                body.EnumTypes.Add((type, body.EnumValues.Count, values.Count));
+                body.EnumValues.AddRange(values);
+            }
+            body.Seasons.AddRange(Atlas3K.Core.Battle.Build.Bmd.BmdMetaCatalog.SeasonCatalog);
+        }
+        foreach (var o in ReadLayer(mapName, layerPath).OrderBy(o => KindRank(o.Kind)).ThenBy(o => o.IsDecal ? 0 : 1).ThenBy(o => o.Id))
+            Add(body, o);
+        // BOB's tile processor writes BHM_ABSOLUTE (and BHM_CUSTOM_VERTEX_OFFSETTING for the LF-offset mountain rocks,
+        // ProcessSpecialTerrainPropsHeight) where the global bodies carry the template's height mode
+        for (var i = 0; i < body.Props.Count; i++)
+            body.Props[i] = WithHeightMode(body.Props[i], heightMode?.Invoke(body.PropPaths[(int)BitConverter.ToUInt32(body.Props[i], BmdRecords.PropPathIndex)]) ?? "BHM_ABSOLUTE");
+        foreach (var list in new[] { body.Vfx, body.PointLights, body.CompositeScenes, body.Sounds, body.LightProbes, body.PolyMeshes })
+            for (var i = 0; i < list.Count; i++) list[i] = WithHeightMode(list[i], "BHM_ABSOLUTE");
+        return body.ToBytes();
+    }
+
+    /// <summary>The record with its "BHM_…" height mode string replaced.</summary>
+    private static byte[] WithHeightMode(byte[] record, string mode)
+    {
+        var marker = "BHM_"u8;
+        var at = record.AsSpan().IndexOf(marker);
+        if (at < 2) return record;
+        var length = BitConverter.ToUInt16(record, at - 2);
+        var text = System.Text.Encoding.ASCII.GetBytes(mode);
+        var lengthBytes = BitConverter.GetBytes((ushort)text.Length);
+        return [.. record.AsSpan(0, at - 2), .. lengthBytes, .. text, .. record.AsSpan(at + length)];
+    }
+
     /// <summary>Order in which BOB registers a body's enum tags and season codes (preamble order) by object kind.</summary>
     private static int KindRank(string kind) => Environment.GetEnvironmentVariable("ATLAS3K_GP_RANK") is { Length: > 0 } r
         ? r.Split(',').ToList().IndexOf(kind) : kind switch { "scene" => 0, "light" => 1, "prop" => 2, "vfx" => 3, _ => 4 };

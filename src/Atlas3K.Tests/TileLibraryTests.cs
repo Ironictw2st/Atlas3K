@@ -94,7 +94,12 @@ public class TileDecompilerTests
             var field = project.HeightField(out var fw, out var fh);
             Assert.Equal((257, 257), (fw, fh));
             var original = TileContent.Load(lib.Source, "river_crossing_imperial/cross_1", db, 16);
-            for (var i = 0; i < field.Length; i += 997) Assert.Equal(original.Hf![i], field[i], 3);
+            // the Height map holds hf / influence (BOB multiplies it back in)
+            for (var i = 0; i < field.Length; i += 997)
+            {
+                var inf = Atlas3K.Core.Battle.Build.Bmd.HfInfluenceMap.Value(i % fw + 1, i / fw + 1, 128, 2, 2);
+                if (inf > 0.05f) Assert.Equal(original.Hf![i], field[i] * inf, 3);
+            }
             var layer = File.ReadAllText(Directory.GetFiles(r.ProjectDir, "*.layer").Single());
             Assert.Equal(29, System.Text.RegularExpressions.Regex.Matches(layer, "<ECPropMesh/>").Count);
             var terry = File.ReadAllText(r.TerryFile);
@@ -106,5 +111,50 @@ public class TileDecompilerTests
             Assert.Equal(4, entry.Links.Count);
         }
         finally { Directory.Delete(kit, true); }
+    }
+}
+
+public class CampaignTileBuildTests
+{
+    private static readonly ProjectPaths Paths = TestKits.VanillaPaths;
+    private const string SteamKit = @"C:\Program Files (x86)\Steam\steamapps\common\Total War THREE KINGDOMS\assembly_kit";
+
+    /// <summary>Decompile a vanilla crossing and build it natively: the campaign mesh layout (3 LODs of 9×9 / 5×5 / 3×3
+    /// grids + skirts, as vanilla), every prop in bmd_data.bin and the links in a TILE v7 entry.</summary>
+    [Fact]
+    public void DecompiledCrossing_BuildsNatively()
+    {
+        if (!Directory.Exists(Paths.GameDataDir) || !File.Exists(Path.Combine(SteamKit, "binaries", "AMDCompress_MT_DLL.dll"))) return;
+        var lib = ModelLibrary.ForGame(Paths);
+        CampaignTileDatabase db;
+        try { db = TileMapValidator.LoadDatabase(Paths); } catch (Exception) { return; }
+        var kit = Directory.CreateTempSubdirectory("a3k_native_kit").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(kit, "binaries"));
+            File.Copy(Path.Combine(SteamKit, "binaries", "AMDCompress_MT_DLL.dll"), Path.Combine(kit, "binaries", "AMDCompress_MT_DLL.dll"));
+            Directory.CreateDirectory(Path.Combine(kit, "raw_data", "db"));
+            foreach (var t in new[] { "bmd_layer_groups.xml", "bmd_export_types.xml" })
+                File.Copy(Path.Combine(SteamKit, "raw_data", "db", t), Path.Combine(kit, "raw_data", "db", t));
+            TileDecompiler.Decompile(lib.Source, "river_crossing_imperial/cross_1", kit, db, "river_crossing_imperial", "native_1");
+            var outRoot = Path.Combine(kit, "out");
+            var r = CampaignTileBuild.Build(kit, "river_crossing_imperial", "native_1", outRoot, Paths.GameDataDir, lib);
+            var mesh = Atlas3K.Formats.Models.RigidModel.Read(File.ReadAllBytes(Path.Combine(r.OutTileDir, "mesh.rigid_model_v2")));
+            Assert.Equal([117, 45, 21], mesh.Lods.Select(l => l.Meshes[0].VertexCount));
+            var vanilla = Atlas3K.Formats.Models.RigidModel.Read(lib.Source.Read("terrain/tiles/campaign/river_crossing_imperial/cross_1/mesh.rigid_model_v2"));
+            Assert.Equal(vanilla.Lods.Select(l => l.Meshes[0].Indices.Length), mesh.Lods.Select(l => l.Meshes[0].Indices.Length));
+            var bmd = Atlas3K.Formats.Props.GlobalProps.ReadBody(File.ReadAllBytes(Path.Combine(r.OutTileDir, "bmd_data.bin")));
+            Assert.Equal(29, bmd.Props.Count);
+            Assert.All(bmd.Props, p => Assert.Equal("BHM_ABSOLUTE", p.HeightMode));
+            var entry = CampaignTileRecord.Read(File.ReadAllBytes(r.DatabaseEntry));
+            Assert.Equal((7, 10, 4, 4), (entry.Version, (int)entry.Variations[0].Version, entry.Links.Count, entry.LinkTargets.Count));
+            Assert.All(entry.Links, l => Assert.Equal(0, l.NoOfflineBlend));
+            Assert.True(File.Exists(Path.Combine(r.OutTileDir, "normal.dds")));
+            Assert.False(File.Exists(Path.Combine(r.OutTileDir, "blend1.dds")));
+        }
+        finally
+        {
+            try { Directory.Delete(kit, true); } catch (UnauthorizedAccessException) { /* the AMD compressor DLL stays loaded */ }
+        }
     }
 }

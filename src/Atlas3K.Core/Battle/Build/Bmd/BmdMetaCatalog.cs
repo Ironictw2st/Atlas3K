@@ -17,11 +17,13 @@ public sealed class BmdMetaCatalog
     /// <summary>Season codes in the order BOB lists them in META_DATA_KEYS when an object has every season.</summary>
     public static readonly string[] SeasonCatalog = ["ha", "au", "wi", "sp", "su"];
 
-    public static BmdMetaCatalog FromKit(string rawData)
+    /// <param name="campaign">the campaign groups (is_campaign = 1: campaign tiles' bmd_data.bin) instead of the battle ones</param>
+    public static BmdMetaCatalog FromKit(string rawData, bool campaign = false)
     {
         var db = Path.Combine(rawData, "db");
+        var flag = campaign ? "is_campaign" : "is_battle";
         var groups = XDocument.Load(Path.Combine(db, "bmd_layer_groups.xml")).Root!.Elements("bmd_layer_groups")
-            .Where(g => g.Element("is_battle")?.Value.Trim() == "1").Select(g => g.Element("key")?.Value.Trim() ?? "").ToHashSet();
+            .Where(g => g.Element(flag)?.Value.Trim() == "1").Select(g => g.Element("key")?.Value.Trim() ?? "").ToHashSet();
         var c = new BmdMetaCatalog();
         foreach (var r in XDocument.Load(Path.Combine(db, "bmd_export_types.xml")).Root!.Elements("bmd_export_types"))
         {

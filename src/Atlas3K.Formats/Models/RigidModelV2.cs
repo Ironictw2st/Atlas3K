@@ -41,6 +41,11 @@ public sealed class RigidModelV2
     public float[] Bounds { get; set; } = new float[6];
     /// <summary>The LOD's further meshes (only their mesh fields are used), written after this one.</summary>
     public List<RigidModelV2> MoreMeshes { get; } = [];
+    /// <summary>This (LOD 0) mesh's LOD distance.</summary>
+    public float LodDistance { get; set; } = 1e6f;
+    /// <summary>Further LODs (campaign tile meshes: 3 LODs at 70, 170, 1e6), one mesh each; written after LOD 0 with a
+    /// 28-byte LOD header per LOD (mesh count, vertex bytes, index bytes, first mesh offset, distance, level, quality).</summary>
+    public List<RigidModelV2> ExtraLods { get; } = [];
 
     public int VertexCount => Vertices.Length / VertexStride;
 
@@ -91,6 +96,7 @@ public sealed class RigidModelV2
 
     public byte[] ToBytes()
     {
+        if (ExtraLods.Count > 0) return ToBytesMultiLod();
         RigidModelV2[] meshes = [this, .. MoreMeshes];
         var sizes = meshes.Select(m => MaterialStart - MeshStart + m.MaterialBlock.Length + m.Vertices.Length + m.Indices.Length * 2).ToArray();
         var result = new byte[MeshStart + sizes.Sum()];
@@ -108,6 +114,33 @@ public sealed class RigidModelV2
         for (var k = 0; k < meshes.Length; k++)
         {
             meshes[k].WriteMesh(s[start..(start + sizes[k])]);
+            start += sizes[k];
+        }
+        return result;
+    }
+
+    private byte[] ToBytesMultiLod()
+    {
+        RigidModelV2[] lods = [this, .. ExtraLods];
+        var sizes = lods.Select(m => MaterialStart - MeshStart + m.MaterialBlock.Length + m.Vertices.Length + m.Indices.Length * 2).ToArray();
+        var first = 0x8C + 28 * lods.Length;
+        var result = new byte[first + sizes.Sum()];
+        var s = result.AsSpan();
+        "RMV2"u8.CopyTo(s);
+        W(s, 4, 8);
+        W(s, 8, (uint)lods.Length);
+        var start = first;
+        for (var k = 0; k < lods.Length; k++)
+        {
+            var h = 0x8C + 28 * k;
+            W(s, h, 1);
+            W(s, h + 4, (uint)lods[k].Vertices.Length);
+            W(s, h + 8, (uint)lods[k].Indices.Length * 2);
+            W(s, h + 12, (uint)start);
+            BinaryPrimitives.WriteSingleLittleEndian(s[(h + 16)..], lods[k].LodDistance);
+            W(s, h + 20, (uint)k);
+            lods[k].LodQuality.CopyTo(s[(h + 24)..]);
+            lods[k].WriteMesh(s[start..(start + sizes[k])]);
             start += sizes[k];
         }
         return result;
