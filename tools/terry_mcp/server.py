@@ -993,6 +993,44 @@ def preview_asset(path: str, yaw: float = 35, pitch: float = 30, size: int = 384
 
 
 @mcp.tool()
+def list_tiles(tile_set: str | None = None, filter: str | None = None) -> dict:
+    """The campaign tile library (terrain/tiles/campaign/_tile_database): tile sets with colours and tile counts, and
+    each tile's size, mask flag and model folders ("set/tile"). Narrow with tile_set or a name/folder filter."""
+    args = []
+    if tile_set: args += ["--set", tile_set]
+    if filter: args += ["--filter", filter]
+    return _assets("tile-list", *args)
+
+
+@mcp.tool()
+def inspect_tile(folder: str, props: bool = False, mod_packs: list[str] | None = None) -> dict:
+    """What one campaign tile folder ("set/tile", e.g. "river_crossing_imperial/cross_1") holds: files and sizes, hf
+    height range, texture set per blend0 channel, prop models (props=True: every prop's tile-space position), custom
+    mesh, river water, and its database record (mask rows north first, variations, links, link targets)."""
+    args = [folder]
+    if props: args.append("--props")
+    return _assets("tile-info", *args, mod_packs=mod_packs)
+
+
+@mcp.tool()
+def preview_tile(folder: str, yaw: float = 30, pitch: float = 40, top: bool = False, size: int = 768,
+                 season: str = "summer", land_mesh: bool = False, climate_group: str | None = None,
+                 mod_packs: list[str] | None = None):
+    """Render one campaign tile (software, orthographic): ground mixed from its texture set by blend0 on the hf map
+    (masked-out sub-tiles left empty), bmd props, custom mesh, river water. top=True looks straight down;
+    climate_group picks the texture_arrays group standing in for "climate" slots."""
+    out = os.path.join(tempfile.gettempdir(), "terry_tile_preview.png")
+    args = [folder, "--out", out, "--size", str(size), "--season", season]
+    args += ["--top"] if top else ["--yaw", str(yaw), "--pitch", str(pitch)]
+    if land_mesh: args.append("--land-mesh")
+    if climate_group: args += ["--climate-group", climate_group]
+    result = _assets("tile-preview", *args, mod_packs=mod_packs)
+    if isinstance(result, dict) and "error" in result:
+        return result
+    return [Image(path=out), json.dumps(result)]
+
+
+@mcp.tool()
 def check_project_assets(project: str | None = None, map_name: str = "3k_dlc07_main_map", ak_root: str | None = None,
                          mod_packs: list[str] | None = None, asset_roots: list[str] | None = None) -> dict:
     """Load every model a project's entities use (ECMesh / ECDecal model_path) and report the ones that fail or miss

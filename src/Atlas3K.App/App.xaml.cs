@@ -76,6 +76,29 @@ public partial class App : Application
                 });
             return;
         }
+        // --tile-library [set/tile] [--tile-library-shot <png>]: the campaign tile library (with a shot: save the 3D view
+        // to the png and the window to <png>_window.png once the tile shows, then quit)
+        if (Flag("--tile-library") >= 0)
+        {
+            var library = new TileLibraryWindow(paths, Value(Flag("--tile-library")) is { } sel && !sel.StartsWith("--") ? sel : null);
+            MainWindow = library;
+            library.Show();
+            if (Value(Flag("--tile-library-shot")) is { } libraryShot)
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    try
+                    {
+                        await library.Ready.Task;
+                        await Task.Delay(1500);
+                        var full = Path.GetFullPath(libraryShot);
+                        library.SaveSnapshot(full);
+                        library.SaveWindow(Path.ChangeExtension(full, null) + "_window.png");
+                    }
+                    catch (Exception ex) { ErrorDialog.Log("Tile library screenshot failed", ex); }
+                    Shutdown();
+                });
+            return;
+        }
         // --collab: the Collaboration window; --collab-shots <dir>: a PNG of each of its tabs, then quit
         if (Flag("--collab") >= 0 || Flag("--collab-shots") >= 0)
         {

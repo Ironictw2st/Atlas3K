@@ -89,6 +89,8 @@ public sealed class StartWindow : Window
                                 () => new Scene.SceneWindow(_paths).Show()).Spot("start.scene"));
         tiles.Children.Add(Tile(Theme.Glyph.Tiles, "Tile map", "Paint the campaign tile map hex by hex, with live validation.",
                                 () => new CampaignTileWindow(_paths).Show()).Spot("start.tiles"));
+        tiles.Children.Add(Tile(Theme.Glyph.Tiles, "Tile library", "Browse the game's campaign tiles in 3D: ground, props, masks and links.",
+                                () => new TileLibraryWindow(_paths).Show()));
         tiles.Children.Add(Tile(Theme.Glyph.Terrain, "Terrain painter", "Heights, ground textures and trees on the compiled map.",
                                 () => new MainWindow(_paths).Show()).Spot("start.painter"));
         tiles.Children.Add(Tile(Theme.Glyph.Build, "Build", "Compile the map natively, run custom steps, pack and install.",

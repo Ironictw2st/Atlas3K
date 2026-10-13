@@ -92,6 +92,8 @@ switch (command)
         return TerryCommands.Run(paths, c, args.Skip(1).ToArray());
     case var c when TileCommands.Names.Contains(c):
         return TileCommands.Run(paths, c, args.Skip(1).ToArray());
+    case var c when TileLibraryCommands.Names.Contains(c):
+        return TileLibraryCommands.Run(paths, c, args.Skip(1).ToArray());
     case var c when CollabCommands.Names.Contains(c):
         return CollabCommands.Run(paths, c, args.Skip(1).ToArray());
     case var c when BuildCommands.Names.Contains(c):
@@ -120,6 +122,7 @@ switch (command)
         Console.WriteLine("          trees-decode [--list <campaign_tree_list>] [--out <tree tif>]   compiled tree list -> AK CampaignTree map");
         Console.WriteLine("          tiles-info | tiles-get | tiles-edit --ops <json> [--dry-run|--force|--allow-warnings|--preview] | tiles-validate");
         Console.WriteLine("          tiles-preview | tiles-undo | tiles-checkpoint | tiles-rollback | tiles-history | tiles-replay | tiles-holes  [--tilemap <png>]");
+        Console.WriteLine("  tile library: tile-list [--set <s>] [--filter <f>] | tile-info <set/tile> | tile-preview <set/tile> [--out <png>] [--top] [--season <s>] [--land-mesh]");
         Console.WriteLine("          props-layers | props-list | props-get | props-models | props-ground | props-edit --ops <json>");
         Console.WriteLine("          props-undo | props-checkpoint <label> | props-rollback <label> | props-history | props-preview   (AK layer prop editing, JSON out)");
         Console.WriteLine("          entity-types | entity-type <type> | entity-project | entity-layers [--all] | entity-get <id>..");
