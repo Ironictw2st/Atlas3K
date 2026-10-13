@@ -521,9 +521,19 @@ public sealed partial class SceneWindow
                 if (_model.Find(f[ci]) is not null) { _model.ShowHidden = true; SetSelection([f[ci]], SceneView.SelectMode.Replace); }
                 else SetSelection([], SceneView.SelectMode.Replace);
                 _view3d.Camera.Target = new System.Numerics.Vector3((float)x, (float)_model.GroundY(x, z), (float)z);
-                _view3d.Camera.Distance = Math.Max(1.5f, r * 2.2f);
-                _view3d.Camera.Pitch = 0.3f;
-                _view3d.Camera.Yaw = 0.5f;
+                // optional per-shot camera (in-game comparisons): distance, pitch and yaw in radians
+                float Col(string name, float fallback) => head.IndexOf(name) is var k and >= 0 && k < f.Length && f[k].Length > 0
+                    ? float.Parse(f[k], System.Globalization.CultureInfo.InvariantCulture) : fallback;
+                _view3d.Camera.Distance = Col("distance", Math.Max(1.5f, r * 2.2f));
+                _view3d.Camera.Pitch = Col("pitch", 0.3f);
+                _view3d.Camera.Yaw = Col("yaw", 0.5f);
+                // optional game look (1/0) and time of day
+                _view3d.GameLookOn = Col("look", 0) > 0;
+                _view3d.TimeOfDay = Col("time", 16);
+                _view3d.FogScale = Col("fog", 0.1f);
+                _view3d.Exposure = Col("exposure", 1);
+                _view3d.Atmosphere = Col("atmosphere", 1);
+                _view3d.AmbientScale = Col("ambient", 0.6f);
                 _view3d.Invalidate();
                 for (var wait = 0; wait < 40 && !_view3d.ModelsSettled; wait++) await Task.Delay(100);
                 await Task.Delay(200);

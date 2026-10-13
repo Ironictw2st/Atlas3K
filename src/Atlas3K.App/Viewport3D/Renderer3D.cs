@@ -102,7 +102,21 @@ public sealed class Renderer3D : IDisposable
         public Vector4 CameraPos;
         public Matrix4x4 InvViewProj;
         public Vector4 Viewport;  // target width, height
+        // The game look (GameLook; zero = the editor's flat look).
+        public Vector4 LookOn;    // x: on, y: fog on, z: tone-map brightness² × exposure, w: Lwhite² = 1/burn − 0.999
+        public Vector4 ToSun;
+        public Vector4 SunRad;    // sun_colour × scale × Ω/π
+        public Vector4 Amb0, Amb1, Amb2, Amb3, Amb4, Amb5; // ambient cube × fudge: +x, −x, +y, −y, +z, −z
+        public Vector4 Fog;       // density, height_density, height_bottom, height_top
+        public Vector4 FogColour; // lit colour, w: clear distance
+        public Vector4 FogScale;  // x: fog distance units per world unit
+        public Vector4 GradeBright, GradeContrast, GradeSaturation;
+        public Vector4 SkyColour, HorizonColour, CircumColour;
+        public Vector4 SkyParams; // horizon decay, circumsolar decay
     }
+
+    /// <summary>The game's campaign look (null = the editor's flat Lambert look).</summary>
+    public GameLook? Look { get; set; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct TerrainConstants
@@ -130,7 +144,91 @@ public sealed class Renderer3D : IDisposable
     }
 
     private const string Hlsl = """
-        cbuffer Frame : register(b0) { row_major float4x4 viewProj; float4 lightDir; float4 cameraPos; row_major float4x4 invViewProj; float4 viewport; };
+        cbuffer Frame : register(b0)
+        {
+            row_major float4x4 viewProj; float4 lightDir; float4 cameraPos; row_major float4x4 invViewProj; float4 viewport;
+            float4 lookOn; float4 toSun; float4 sunRad; float4 amb[6]; float4 fogP; float4 fogColour; float4 fogScale;
+            float4 gradeBright; float4 gradeContrast; float4 gradeSat; float4 skyColour; float4 horizonColour; float4 circumColour; float4 skyParams;
+        };
+
+        // ---- The game's campaign look (docs/game_shaders.md section 7), linear HDR then tone mapped per pixel ----
+        bool GameLook() { return lookOn.x > 0.5; }
+        float3 ToLinear(float3 c) { return pow(max(c, 0), 2.2); }
+        // dx11_directionallight: the 6-colour ambient cube weighted by n squared per axis.
+        float3 AmbientCube(float3 n)
+        {
+            float3 n2 = n * n;
+            return n2.x * (n.x >= 0 ? amb[0].rgb : amb[1].rgb) + n2.y * (n.y >= 0 ? amb[2].rgb : amb[3].rgb)
+                 + n2.z * (n.z >= 0 ? amb[4].rgb : amb[5].rgb);
+        }
+        // Sun (Lambert x (1 - Schlick Fresnel), dielectric diffuse 0.96) + ambient, no shadows.
+        float3 GameLit(float3 albedo, float3 n)
+        {
+            float nl = saturate(dot(n, toSun.xyz));
+            float f = 0.04 + 0.96 * exp2(nl * (-5.55473 * nl - 6.98316));
+            float3 d = albedo * 0.96;
+            return d * sunRad.rgb * nl * (1 - f) + d * AmbientCube(n);
+        }
+        // dx11_battlefog extinction: height slab (density 1 below the bottom, falling linearly to 0 at the top) and
+        // distance fog past the clear distance, 0.0125 x max(height x height_density, distance x density).
+        float3 Fogged(float3 c, float3 wpos)
+        {
+            if (lookOn.y < 0.5) return c;
+            float3 eye = cameraPos.xyz;
+            float d = distance(eye, wpos) * fogScale.x;
+            float ih = 0;
+            [unroll] for (int s = 0; s < 8; s++)
+            {
+                float y = lerp(eye.y, wpos.y, (s + 0.5) / 8) * fogScale.x;
+                ih += saturate((fogP.w - y) / max(fogP.w - fogP.z, 1e-3));
+            }
+            ih *= d / 8;
+            float tau = 0.0125 * max(ih * fogP.y, max(d - fogColour.w, 0) * fogP.x);
+            float t = exp(-tau);
+            return c * t + (1 - t) * fogColour.rgb;
+        }
+        // hdr_to_screen: extended Reinhard on luminance (L = Lw B^2, Lwhite^2 = 1/burn - 0.999), gamma, then the
+        // post_processing brightness / contrast / saturation per channel.
+        float3 ToneMap(float3 hdr)
+        {
+            float lw = dot(hdr, float3(0.2126, 0.7152, 0.0722));
+            float l = lw * lookOn.z;
+            float ld = l * (1 + l / lookOn.w) / (1 + l);
+            float3 c = lw > 0 ? hdr * (ld / lw) : 0;
+            c = pow(saturate(c), 1 / 2.2);
+            c = gradeBright.rgb * ((c - 0.5) * gradeContrast.rgb + 0.5);
+            float y = dot(c, float3(0.2126, 0.7152, 0.0722));
+            return saturate(lerp(y.xxx, c, gradeSat.rgb));
+        }
+        float3 Finish(float3 hdr, float3 wpos) { return ToneMap(Fogged(hdr, wpos)); }
+        // dx11_skydome sunsky: horizon to zenith by exp(-horizon_decay / up), circumsolar glow by the sun angle.
+        float3 SkyRadiance(float3 dir)
+        {
+            float up = max(dir.y, 0.02);
+            float h = exp(-skyParams.x / up);
+            float3 c = lerp(horizonColour.rgb, skyColour.rgb, h);
+            float g = acos(saturate(dot(dir, toSun.xyz)));
+            return c + circumColour.rgb * exp(-skyParams.y * g * 4);
+        }
+        struct SkyOut { float4 pos : SV_POSITION; float2 ndc : TEXCOORD0; };
+        SkyOut SkyVS(uint id : SV_VertexID)
+        {
+            SkyOut o;
+            float2 p = float2((id << 1) & 2, id & 2) * 2 - 1;
+            o.pos = float4(p, 1, 1);
+            o.ndc = p;
+            return o;
+        }
+        float4 SkyPS(SkyOut i) : SV_TARGET
+        {
+            float4 a = mul(float4(i.ndc, 0, 1), invViewProj);
+            float4 b = mul(float4(i.ndc, 1, 1), invViewProj);
+            float3 dir = normalize(b.xyz / b.w - a.xyz / a.w);
+            float3 c = SkyRadiance(dir);
+            // haze: the far fog colour near the horizon
+            float haze = lookOn.y > 0.5 ? exp(-max(dir.y, 0) * 6) * 0.6 : 0;
+            return float4(ToneMap(lerp(c, fogColour.rgb, haze)), 1);
+        }
         cbuffer Draw : register(b1) { float4 flags; float4 colour; float4 drawTerrain; };
         Texture2D<float> terrainHeight : register(t8);
         cbuffer Ground : register(b2) { float4 groundWorld; float4 groundTex; float4 groundSnow; };
@@ -172,6 +270,14 @@ public sealed class Renderer3D : IDisposable
             float a = 1 - 0.82 * exp(-thick * 2.0);
             a *= saturate(depth / 0.12);
             float3 v = normalize(cameraPos.xyz - wpos);
+            if (GameLook())
+            {
+                // Lit like the game's water (rough 0.05, F0 0.04): the depth colour as albedo, Fresnel sky reflection.
+                float3 lit = GameLit(ToLinear(c) * 1.6, float3(0, 1, 0));
+                float fr = 0.04 + 0.96 * pow(1 - saturate(v.y), 5);
+                lit = lerp(lit, SkyRadiance(reflect(-v, float3(0, 1, 0))), fr);
+                return float4(Finish(lit, wpos), saturate(max(a, fr)));
+            }
             c = lerp(c, float3(0.30, 0.36, 0.42), pow(1 - saturate(v.y), 5) * 0.35); // faint sky sheen at grazing views
             return float4(c, saturate(a));
         }
@@ -209,6 +315,13 @@ public sealed class Renderer3D : IDisposable
             float4 c = flags.w > 0.5 ? float4(0.13, 0.30, 0.43, 1) : flags.x > 0.5 ? tex.Sample(samp, i.uv) : float4(0.68, 0.68, 0.66, 1);
             if (flags.y > 0.5) clip(c.a - 0.5);
             float3 n = normalize(i.nrm + float3(0, 1e-5, 0));
+            if (GameLook())
+            {
+                // two-sided cards (leaves, banners): light the side facing the camera
+                if (dot(n, cameraPos.xyz - i.wpos) < 0) n = -n;
+                float3 g = Finish(GameLit(ToLinear(c.rgb), n), i.wpos);
+                return float4(lerp(g, i.tint.rgb, i.tint.a), 1);
+            }
             float d = abs(dot(n, -lightDir.xyz));
             float3 rgb = c.rgb * (0.45 + 0.6 * d);
             return float4(lerp(rgb, i.tint.rgb, i.tint.a), 1);
@@ -260,14 +373,18 @@ public sealed class Renderer3D : IDisposable
         }
         float4 TerrainPS(TerrainOut i) : SV_TARGET
         {
-            float d = saturate(dot(normalize(i.nrm), -lightDir.xyz));
+            float3 n = normalize(i.nrm);
+            float d = saturate(dot(n, -lightDir.xyz));
             float shade = 0.4 + 0.75 * d;
             if (groundTex.z < 0.5)
             {
                 float t = saturate(i.wpos.y / 10);
-                return float4(lerp(float3(0.30, 0.37, 0.24), float3(0.66, 0.60, 0.46), t) * shade, 1);
+                float3 flat = lerp(float3(0.30, 0.37, 0.24), float3(0.66, 0.60, 0.46), t);
+                return float4(GameLook() ? Finish(GameLit(ToLinear(flat), n), i.wpos) : flat * shade, 1);
             }
-            return float4(Overlaid(Snowed(ClimateColour(i.wpos), i.wpos) * shade, i.wpos), 1);
+            float3 ground = Snowed(ClimateColour(i.wpos), i.wpos);
+            if (GameLook()) return float4(Overlaid(Finish(GameLit(ToLinear(ground), n), i.wpos), i.wpos), 1);
+            return float4(Overlaid(ground * shade, i.wpos), 1);
         }
 
         // Tile ground: a tile's blend0 weights mix its texture layers; the "climate" share stays the ground below
@@ -300,6 +417,7 @@ public sealed class Renderer3D : IDisposable
             float4 nm = tileNormal.Sample(samp, i.tuv);
             float2 t = nm.ag * 2 - 1;
             float3 n = normalize(normalize(i.nrm) + t.x * float3(i.axes.x, 0, i.axes.y) + t.y * float3(i.axes.z, 0, i.axes.w));
+            if (GameLook()) return float4(Overlaid(Finish(GameLit(ToLinear(c), n), i.wpos), i.wpos), 1);
             float d = saturate(dot(n, -lightDir.xyz));
             return float4(Overlaid(c * (0.4 + 0.75 * d), i.wpos), 1);
         }
@@ -326,7 +444,8 @@ public sealed class Renderer3D : IDisposable
     public string AdapterName { get; }
 
     private readonly ID3D11VertexShader _meshVs, _terrainVs, _lineVs, _tileVs, _spriteVs, _waterVs;
-    private readonly ID3D11PixelShader _meshPs, _terrainPs, _linePs, _tilePs, _spritePs, _waterPs, _waterMeshPs;
+    private readonly ID3D11PixelShader _meshPs, _terrainPs, _linePs, _tilePs, _spritePs, _waterPs, _waterMeshPs, _skyPs;
+    private readonly ID3D11VertexShader _skyVs;
     private readonly ID3D11InputLayout _meshLayout, _terrainLayout, _lineLayout, _tileLayout, _spriteLayout;
     private ID3D11Buffer? _spriteBuffer;
     private int _spriteCapacity;
@@ -388,6 +507,8 @@ public sealed class Renderer3D : IDisposable
         _waterVs = Device.CreateVertexShader(Compile("WaterVS", "vs_5_0").Span);
         _waterPs = Device.CreatePixelShader(Compile("WaterPS", "ps_5_0").Span);
         _waterMeshPs = Device.CreatePixelShader(Compile("WaterMeshPS", "ps_5_0").Span);
+        _skyVs = Device.CreateVertexShader(Compile("SkyVS", "vs_5_0").Span);
+        _skyPs = Device.CreatePixelShader(Compile("SkyPS", "ps_5_0").Span);
 
         _meshLayout = Device.CreateInputLayout(
         [
@@ -691,15 +812,44 @@ public sealed class Renderer3D : IDisposable
         Context.PSSetSampler(0, _sampler);
         var light = Vector3.Normalize(new Vector3(0.35f, -0.8f, 0.45f));
         Matrix4x4.Invert(viewProj, out var inverse);
-        Write(_frameCb, new FrameConstants
+        var frame = new FrameConstants
         {
             ViewProj = viewProj, LightDir = new Vector4(light, 0), CameraPos = new Vector4(cameraPos, 1),
             InvViewProj = inverse, Viewport = new Vector4(_viewW, _viewH, 0, 0),
-        });
+        };
+        if (Look is { } look) SetLook(ref frame, look);
+        Write(_frameCb, frame);
         Context.VSSetConstantBuffer(0, _frameCb);
         Context.PSSetConstantBuffer(0, _frameCb);
+        if (Look is not null && clear)
+        {
+            // The sky behind everything (a full-screen triangle at the far plane, no depth).
+            Context.OMSetDepthStencilState(_depthOff);
+            Context.OMSetBlendState(_opaque);
+            Context.IASetInputLayout(null);
+            Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            Context.VSSetShader(_skyVs);
+            Context.PSSetShader(_skyPs);
+            Context.Draw(3, 0);
+        }
         Context.VSSetConstantBuffer(1, _drawCb);
         Context.PSSetConstantBuffer(1, _drawCb);
+    }
+
+    private static void SetLook(ref FrameConstants f, GameLook l)
+    {
+        static Vector4 V(Vector3 v, float w = 0) => new(v, w);
+        f.LookOn = new Vector4(1, l.Fog ? 1 : 0, l.Brightness * l.Brightness * l.Exposure, 1f / Math.Max(l.Burn, 1e-4f) - 0.999f);
+        f.ToSun = V(Vector3.Normalize(l.ToSun));
+        f.SunRad = V(l.Sun);
+        f.Amb0 = V(l.Ambient[0]); f.Amb1 = V(l.Ambient[1]); f.Amb2 = V(l.Ambient[2]);
+        f.Amb3 = V(l.Ambient[3]); f.Amb4 = V(l.Ambient[4]); f.Amb5 = V(l.Ambient[5]);
+        f.Fog = new Vector4(l.FogDensity, l.FogHeightDensity, l.FogBottom, l.FogTop);
+        f.FogColour = V(l.FogColour, l.FogClear);
+        f.FogScale = new Vector4(l.FogScale, 0, 0, 0);
+        f.GradeBright = V(l.GradeBrightness); f.GradeContrast = V(l.GradeContrast); f.GradeSaturation = V(l.GradeSaturation);
+        f.SkyColour = V(l.SkyColour); f.HorizonColour = V(l.HorizonColour); f.CircumColour = V(l.CircumsolarColour);
+        f.SkyParams = new Vector4(l.HorizonDecay, l.CircumsolarDecay, 0, 0);
     }
 
     public void Present() => _swapChain?.Present(1, PresentFlags.None);
@@ -1013,7 +1163,7 @@ public sealed class Renderer3D : IDisposable
         _lineBuffer?.Dispose();
         _sceneDepthView?.Dispose();
         _sceneDepth?.Dispose();
-        foreach (var d in new IDisposable[] { _meshVs, _terrainVs, _lineVs, _meshPs, _terrainPs, _linePs, _waterVs, _waterPs, _waterMeshPs, _meshLayout, _terrainLayout, _lineLayout,
+        foreach (var d in new IDisposable[] { _meshVs, _terrainVs, _lineVs, _meshPs, _terrainPs, _linePs, _waterVs, _waterPs, _waterMeshPs, _skyVs, _skyPs, _meshLayout, _terrainLayout, _lineLayout,
                                                _frameCb, _drawCb, _groundCb, _solid, _depthOn, _depthOff, _depthReadOnly, _opaque, _alpha, _sampler })
             d.Dispose();
         Context.Dispose();

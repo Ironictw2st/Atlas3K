@@ -182,6 +182,30 @@ public sealed partial class SceneWindow : Window
             _ = _model.LoadModelBoundsAsync();
         };
         bar.Children.Add(season);
+        var look = new CheckBox
+        {
+            Content = "Game look", Foreground = Theme.Brush("Text"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 2, 0),
+            ToolTip = "3D: light the map like the game: the map's environment groups (sun, ambient, fog, sky, tone mapping and grading) for the season, the climate around the camera and the time of day",
+        };
+        var time = new Slider { Minimum = 0, Maximum = 24, Value = 16, Width = 110, Margin = new Thickness(4, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, IsEnabled = false };
+        var timeText = new TextBlock { Text = "16:00", Foreground = Theme.Brush("DimText"), VerticalAlignment = VerticalAlignment.Center, Width = 40 };
+        time.ToolTip = "Time of day for the game look (the campaign uses 16:00)";
+        look.Click += (_, _) =>
+        {
+            _view3d.GameLookOn = look.IsChecked == true;
+            time.IsEnabled = _view3d.GameLookOn;
+            _view3d.Invalidate();
+            if (_view3d.GameLookOn && _view3d.GameLookNote is { } note) Status("Game look: " + note);
+        };
+        time.ValueChanged += (_, _) =>
+        {
+            _view3d.TimeOfDay = (float)time.Value;
+            timeText.Text = $"{(int)time.Value:00}:{(int)(time.Value % 1 * 60):00}";
+            _view3d.Invalidate();
+        };
+        bar.Children.Add(look);
+        bar.Children.Add(time);
+        bar.Children.Add(timeText);
         var showHidden = new CheckBox
         {
             Content = "Show hidden layers", Foreground = Theme.Brush("Text"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 2, 0),

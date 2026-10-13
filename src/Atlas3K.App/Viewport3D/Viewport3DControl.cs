@@ -1218,6 +1218,39 @@ public sealed class Viewport3DControl : Grid
         _r.Present();
     }
 
+    /// <summary>Render with the game's campaign lighting, fog, sky and tone mapping (the map's environment groups)
+    /// instead of the editor's flat light.</summary>
+    public bool GameLookOn { get; set; }
+    /// <summary>Hours (0–24) for the game look; the campaign's default is 16.</summary>
+    public float TimeOfDay { get; set; } = 16;
+    /// <summary>Exposure multiplier on top of the environment's tone mapping.</summary>
+    public float Exposure { get; set; } = 1;
+    /// <summary>Fog distance units per world unit (calibration: the env groups' densities against our world scale).</summary>
+    public float FogScale { get; set; } = 0.1f;
+    /// <summary>Sun path through the atmosphere (warms and dims low sun), see GameLook.From.</summary>
+    public float Atmosphere { get; set; } = 1;
+    /// <summary>Stale ambient cubes are scaled by this.</summary>
+    public float AmbientScale { get; set; } = 0.6f;
+    /// <summary>Why the game look fell back to the defaults (no environment found), or null.</summary>
+    public string? GameLookNote => _lookSource?.Error;
+
+    private GameLookSource? _lookSource;
+    private (string Season, float Time, int Cx, int Cz, float Exposure, float Fog, float Atmosphere, float Ambient)? _lookKey;
+    private GameLook? _look;
+
+    /// <summary>The look at the camera target (climate spheres blend by where you look), cached per 2 world units.</summary>
+    private GameLook CurrentLook()
+    {
+        var model = _model!;
+        _lookSource ??= new GameLookSource(model.Models.Source, model.Project.MapName);
+        var key = (model.Season, TimeOfDay, (int)(_cam.Target.X / 2), (int)(_cam.Target.Z / 2), Exposure, FogScale, Atmosphere, AmbientScale);
+        if (_look is not null && _lookKey == key) return _look;
+        _lookKey = key;
+        var env = _lookSource.At(_cam.Target, model.Season.Length == 0 ? "summer" : model.Season, TimeOfDay);
+        _look = env is null ? new GameLook { Exposure = Exposure, FogScale = FogScale } : GameLook.From(env, Exposure, FogScale, Atmosphere, AmbientScale);
+        return _look;
+    }
+
     /// <summary>Draws the scene into the window, or (offscreen) into the given target.</summary>
     private void RenderFrame((Vortice.Direct3D11.ID3D11RenderTargetView Rtv, Vortice.Direct3D11.ID3D11DepthStencilView Dsv, int W, int H)? offscreen)
     {
@@ -1230,6 +1263,7 @@ public sealed class Viewport3DControl : Grid
         int w = offscreen?.W ?? r.Width, h = offscreen?.H ?? r.Height;
         _cam.Aspect = w / (float)Math.Max(1, h);
         var vp = _cam.ViewProjection;
+        r.Look = GameLookOn ? CurrentLook() : null;
         r.Begin(vp, _cam.Eye, new Vector4(0.13f, 0.14f, 0.16f, 1), offscreen?.Rtv, offscreen?.Dsv, w, h);
 
         var lines = new List<LineVertex>();
