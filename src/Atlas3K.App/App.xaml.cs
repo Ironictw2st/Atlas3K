@@ -130,6 +130,18 @@ public partial class App : Application
             return;
         }
         MainWindow.Show();
+        // --route <from> <to> [--route-roads map.hex] [--route-shot out.png]: tile editor army route (shot = PNG, then quit)
+        if (MainWindow is CampaignTileWindow tileWindow && Flag("--route") is var ri and >= 0 && ri + 2 < rest.Length)
+        {
+            var shot = Value(Flag("--route-shot")) is { } sp ? Path.GetFullPath(sp) : null;
+            var roadsHex = Value(Flag("--route-roads")) is { } rh ? Path.GetFullPath(rh) : null;
+            _ = Dispatcher.InvokeAsync(async () =>
+            {
+                try { await tileWindow.RouteForAutomationAsync(rest[ri + 1], rest[ri + 2], roadsHex, shot); }
+                catch (Exception ex) { ErrorDialog.Log("Route automation failed", ex); }
+                if (shot is not null) Shutdown();
+            });
+        }
         if (rest.Length == 0) MainWindow.Loaded += async (_, _) => await UpdateWindow.CheckAtStartupAsync(MainWindow); // automation never
 
         if (!AppSettings.Current.DeveloperMode || MainWindow is not Scene.SceneWindow sceneWindow) return;

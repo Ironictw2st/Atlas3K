@@ -43,6 +43,8 @@ public sealed class CampaignTileView : FrameworkElement
     public List<(int Col, int Row)> LinePoints { get; } = [];
     /// <summary>Army route overlay: hex-to-hex steps with their colour (step kind), drawn over the map.</summary>
     public List<(int FromCol, int FromRow, int ToCol, int ToRow, Color Colour)> Route { get; } = [];
+    /// <summary>Route summary drawn in a box at the top left while a route is shown (the status bar gets hover updates).</summary>
+    public string RouteSummary { get; set; } = "";
 
     public event Action<(int Col, int Row)?>? HoverChanged;
     /// <summary>Left button down / drag / up on a hex (up passes null when released outside the map).</summary>
@@ -204,6 +206,13 @@ public sealed class CampaignTileView : FrameworkElement
             foreach (var s in Route)
                 dc.DrawLine(new Pen(new SolidColorBrush(s.Colour), width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
                             HexToScreen(s.FromCol, s.FromRow), HexToScreen(s.ToCol, s.ToRow));
+            if (RouteSummary.Length > 0)
+            {
+                var text = new FormattedText(RouteSummary, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                    new Typeface("Segoe UI"), 13, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = Math.Max(200, ActualWidth - 40) };
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(215, 20, 20, 20)), null, new Rect(10, 10, text.Width + 16, text.Height + 12), 4, 4);
+                dc.DrawText(text, new Point(18, 16));
+            }
         }
         if (Markers is { Count: > 0 } markers && View.Scale > 0.6)
         {

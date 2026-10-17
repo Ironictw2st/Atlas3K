@@ -83,7 +83,7 @@ public sealed partial class CampaignTileWindow : Window
         _radius.ValueChanged += (_, _) => { _radiusLabel.Text = $"Brush radius: {(int)_radius.Value} hex{((int)_radius.Value == 1 ? "" : "es")}"; UpdateBrush(); };
         _allowWarnings.Click += (_, _) => { RefreshOverlay(); RefreshIssues(); };
         PreviewKeyDown += Key;
-        Loaded += async (_, _) => await LoadAsync();
+        Loaded += async (_, _) => { _firstLoad = LoadAsync(); await _firstLoad; };
     }
 
     private UIElement BuildLayout()
@@ -104,7 +104,7 @@ public sealed partial class CampaignTileWindow : Window
         view.Items.Add(Item("_Fit to window", (_, _) => _view.FitToWindow()));
         view.Items.Add(Item("_Reference image…", (_, _) => ReferenceImage.ShowWindow(this, _view.Reference!, _paths.MapName)));
         view.Items.Add(Item("Army _route between settlements…", (_, _) => ShowRouteDialog()));
-        view.Items.Add(Item("Clear army r_oute", (_, _) => { _view.Route.Clear(); _view.InvalidateVisual(); }));
+        view.Items.Add(Item("Clear army r_oute", (_, _) => { _view.Route.Clear(); _view.RouteSummary = ""; _view.InvalidateVisual(); }));
         var check = new MenuItem { Header = "_Check" };
         check.Items.Add(Item("_Simulate BOB Tilemap (whole map, 1-3 min)", (_, _) => Simulate()));
         check.Items.Add(Item("_Clear simulation marks", (_, _) => { _simHexes = []; _simInEdits = []; RefreshOverlay(); RefreshIssues(); }));
