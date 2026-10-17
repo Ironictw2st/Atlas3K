@@ -15,7 +15,7 @@ using Atlas3K.Formats.Maps;
 /// ghost-roads: painted map.hex road hexes CAIME's ppd tracer never reaches (they cost terrain in the game).
 ///   ghost-roads [--hex H] [--box x0,x1,y0,y1] [--json out.json]
 /// route-pairs: many settlement routes on one grid (same grid options as route).
-///   route-pairs (--pairs pairs.csv | --adjacent) [--out out.csv] [--paths paths.tsv]
+///   route-pairs (--pairs pairs.csv | --adjacent) [--out out.csv] [--paths paths.tsv] [--png-dir dir [--loc regions.loc.tsv]]
 /// </summary>
 static class RouteCommands
 {
@@ -166,6 +166,8 @@ static class RouteCommands
         var sp = Option(a, "--paths") is not null ? new StringBuilder("a\tb\tpath\n") : null;
         var kinds = new[] { RouteFinder.StepKind.Road, RouteFinder.StepKind.Terrain, RouteFinder.StepKind.Bridge, RouteFinder.StepKind.Beach };
         var done = 0;
+        var pngDir = Option(a, "--png-dir");
+        var byFrom = new Dictionary<string, List<(string To, RouteFinder.Route Route)>>();
         foreach (var (pa, pb) in pairs)
         {
             if (!towns.TryGetValue(pa, out var ha) || !towns.TryGetValue(pb, out var hb)) { sb.Append($"{pa},{pb},missing,,,,,,,,,,,,,\n"); continue; }
@@ -177,11 +179,33 @@ static class RouteCommands
             foreach (var k in kinds) sb.Append(CultureInfo.InvariantCulture, $",{r.Count(k)},{r.Cost(k)}");
             sb.Append(CultureInfo.InvariantCulture, $",{r.Count(RouteFinder.StepKind.Slot)},{r.Steps.Count(s => s.Kind == RouteFinder.StepKind.Terrain && tracer.IsGhost(s.To % W, s.To / W))},{crow:F2}\n");
             sp?.Append($"{pa}\t{pb}\t{string.Join(' ', r.Steps.Select(s => $"{s.To}:{s.Kind.ToString()[0]}{s.Cost}"))}\n");
+            if (pngDir is not null)
+            {
+                if (!byFrom.TryGetValue(pa, out var list)) byFrom[pa] = list = [];
+                list.Add((pb, r));
+            }
             if (++done % 100 == 0) Console.Error.WriteLine($"  {done}/{pairs.Count}");
         }
         var outPath = Option(a, "--out") ?? "route_pairs.csv";
         File.WriteAllText(outPath, sb.ToString());
         if (sp is not null) File.WriteAllText(Option(a, "--paths")!, sp.ToString());
+        if (pngDir is not null)
+        {
+            // one picture per first settlement: its routes, each with a "name: cost" box (labels = --loc onscreen names)
+            Directory.CreateDirectory(pngDir);
+            var shown = OnscreenNames(Option(a, "--loc")).GroupBy(kv => kv.Value).ToDictionary(g => g.Key, g => g.First().Key);
+            string Name(string key) => shown.GetValueOrDefault(key) ?? key;
+            var tileMap = Option(a, "--tilemap") ?? Path.Combine(paths.AkTerrainDir, "tile_map.png");
+            foreach (var (from, routes) in byFrom)
+            {
+                var layers = routes.Select(t => new RouteRenderer.Layer($"{Name(t.To)} {t.Route.Steps.Count} steps", t.Route)).ToList();
+                var labels = new List<(string, int)> { (Name(from), towns[from].Min()) };
+                labels.AddRange(routes.Select(t => (Name(t.To), towns[t.To].Min())));
+                var box = RouteRenderer.Box(W, layers, labels.Select(l => l.Item2));
+                RouteRenderer.Write(Path.Combine(pngDir, from + ".png"), tileMap, W, H, box, layers, labels, scale: 3);
+            }
+            Console.WriteLine($"{byFrom.Count} route pictures -> {pngDir}");
+        }
         Console.WriteLine($"{pairs.Count} pairs -> {outPath} (ppd {ppdPath}, width {W})");
         return 0;
     }
