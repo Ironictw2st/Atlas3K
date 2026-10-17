@@ -14,10 +14,12 @@ using Atlas3K.Formats.Maps;
 ///   from that map.hex (preview a road edit before building). With --via/--avoid the unconstrained best route is drawn too.
 /// ghost-roads: painted map.hex road hexes CAIME's ppd tracer never reaches (they cost terrain in the game).
 ///   ghost-roads [--hex H] [--box x0,x1,y0,y1] [--json out.json]
+/// route-pairs: many settlement routes on one grid (same grid options as route).
+///   route-pairs (--pairs pairs.csv | --adjacent) [--out out.csv] [--paths paths.tsv]
 /// </summary>
 static class RouteCommands
 {
-    public static readonly HashSet<string> Names = ["route", "ghost-roads"];
+    public static readonly HashSet<string> Names = ["route", "ghost-roads", "route-pairs"];
 
     static string? Option(string[] a, string name)
     {
@@ -36,7 +38,7 @@ static class RouteCommands
         paths = MapCatalog.WithRememberedMap(paths, AppSettings.Current);   // no --map: the map the app has open, not vanilla
         var hexPath = Option(a, "--hex") ?? Path.Combine(paths.AkDesignCampaignMapDir, "map.hex");
         var hex = MapHexFile.Read(hexPath);
-        return command == "ghost-roads" ? Ghosts(hex, a) : Route(paths, hex, a);
+        return command switch { "ghost-roads" => Ghosts(hex, a), "route-pairs" => Pairs(paths, hex, a), _ => Route(paths, hex, a) };
     }
 
     static int Ghosts(MapHexFile hex, string[] a)
@@ -92,12 +94,13 @@ static class RouteCommands
         return (arg, set);
     }
 
-    static int Route(ProjectPaths paths, MapHexFile hex, string[] a)
+    /// <summary>The route grid of the options (--ppd, --roads-from-hex, --slots, --map-data, --road).</summary>
+    static RouteFinder Finder(ProjectPaths paths, MapHexFile hex, string[] a, out string ppdPath, out bool slotsFromHex)
     {
-        var ppdPath = Option(a, "--ppd") ?? Path.Combine(paths.AkWorkingCampaignMapDir, "pathfinding.ppd");
+        ppdPath = Option(a, "--ppd") ?? Path.Combine(paths.AkWorkingCampaignMapDir, "pathfinding.ppd");
         var ppd = PathfindingPpd.Read(ppdPath);
         if (Option(a, "--roads-from-hex") is { } rh) RoadTracer.ApplyRoads(ppd, MapHexFile.Read(rh));
-        var slotsFromHex = Option(a, "--slots") == "hex";
+        slotsFromHex = Option(a, "--slots") == "hex";
         var mdPath = Option(a, "--map-data") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(ppdPath))!, "map_data.esf");
         MapDataRegions? regions = null;
         if (!slotsFromHex)
@@ -116,7 +119,76 @@ static class RouteCommands
                 if (hex.SlotAt(x, y) >= 0) s.Add(y * hex.Width + x);
             hexSlots = s;
         }
-        var finder = new RouteFinder(grid, hexSlots);
+        return new RouteFinder(grid, hexSlots);
+    }
+
+    /// <summary>route-pairs: one route per settlement pair, the grid built once. Pairs from --pairs (csv, first two
+    /// columns region keys, header skipped) or --adjacent (every two land regions whose hexes touch). Writes --out csv
+    /// (cost and steps by kind, ghost-road steps, centroid distance) and, with --paths, each route's hex list.</summary>
+    static int Pairs(ProjectPaths paths, MapHexFile hex, string[] a)
+    {
+        var finder = Finder(paths, hex, a, out var ppdPath, out _);
+        int W = hex.Width, H = hex.Height;
+        var towns = new Dictionary<string, HashSet<int>>();
+        for (var y = 0; y < H; y++)
+        for (var x = 0; x < W; x++)
+            if (hex.SlotAt(x, y) == 0 && hex.RegionAt(x, y) is { } r)
+            {
+                if (!towns.TryGetValue(r, out var set)) towns[r] = set = [];
+                set.Add(y * W + x);
+            }
+        var pairs = new List<(string A, string B)>();
+        if (Option(a, "--pairs") is { } pf)
+            pairs.AddRange(File.ReadLines(pf).Skip(1).Select(l => l.Split(',')).Where(p => p.Length > 1).Select(p => (p[0], p[1])));
+        if (a.Contains("--adjacent"))
+        {
+            var seen = new HashSet<(int, int)>();
+            for (var h = 0; h < W * H; h++)
+            {
+                var ra = hex.RegionIndexAt(h % W, h / W);
+                if (ra < 0) continue;
+                for (var d = 0; d < 6; d++)
+                {
+                    var nb = finder.Grid.Neighbour[h * 6 + d];
+                    if (nb < 0) continue;
+                    var rb = hex.RegionIndexAt(nb % W, nb / W);
+                    if (rb > ra) seen.Add((ra, rb));
+                }
+            }
+            foreach (var (ra, rb) in seen)
+                if (hex.RegionName(ra) is { } na && hex.RegionName(rb) is { } nb2 && towns.ContainsKey(na) && towns.ContainsKey(nb2))
+                    pairs.Add((na, nb2));
+        }
+        var tracer = RoadTracer.Trace(hex);
+        (double X, double Z) Centre(HashSet<int> s) =>
+            (s.Average(h => h % W * 0.668), s.Average(h => h / W * 0.772 + (h % W & 1) * 0.386));
+        var sb = new StringBuilder("a,b,status,total,steps,road_steps,road_cost,terrain_steps,terrain_cost,bridge_steps,bridge_cost,beach_steps,beach_cost,slot_steps,ghost_steps,crow\n");
+        var sp = Option(a, "--paths") is not null ? new StringBuilder("a\tb\tpath\n") : null;
+        var kinds = new[] { RouteFinder.StepKind.Road, RouteFinder.StepKind.Terrain, RouteFinder.StepKind.Bridge, RouteFinder.StepKind.Beach };
+        var done = 0;
+        foreach (var (pa, pb) in pairs)
+        {
+            if (!towns.TryGetValue(pa, out var ha) || !towns.TryGetValue(pb, out var hb)) { sb.Append($"{pa},{pb},missing,,,,,,,,,,,,,\n"); continue; }
+            var (ax, az) = Centre(ha); var (bx, bz) = Centre(hb);
+            var crow = Math.Sqrt((ax - bx) * (ax - bx) + (az - bz) * (az - bz));
+            var r = finder.Find(ha, hb);
+            if (r is null) { sb.Append(CultureInfo.InvariantCulture, $"{pa},{pb},nopath,,,,,,,,,,,,,{crow:F2}\n"); continue; }
+            sb.Append(CultureInfo.InvariantCulture, $"{pa},{pb},ok,{r.Total},{r.Steps.Count}");
+            foreach (var k in kinds) sb.Append(CultureInfo.InvariantCulture, $",{r.Count(k)},{r.Cost(k)}");
+            sb.Append(CultureInfo.InvariantCulture, $",{r.Count(RouteFinder.StepKind.Slot)},{r.Steps.Count(s => s.Kind == RouteFinder.StepKind.Terrain && tracer.IsGhost(s.To % W, s.To / W))},{crow:F2}\n");
+            sp?.Append($"{pa}\t{pb}\t{string.Join(' ', r.Steps.Select(s => $"{s.To}:{s.Kind.ToString()[0]}{s.Cost}"))}\n");
+            if (++done % 100 == 0) Console.Error.WriteLine($"  {done}/{pairs.Count}");
+        }
+        var outPath = Option(a, "--out") ?? "route_pairs.csv";
+        File.WriteAllText(outPath, sb.ToString());
+        if (sp is not null) File.WriteAllText(Option(a, "--paths")!, sp.ToString());
+        Console.WriteLine($"{pairs.Count} pairs -> {outPath} (ppd {ppdPath}, width {W})");
+        return 0;
+    }
+
+    static int Route(ProjectPaths paths, MapHexFile hex, string[] a)
+    {
+        var finder = Finder(paths, hex, a, out var ppdPath, out var slotsFromHex);
         var names = OnscreenNames(Option(a, "--loc"));
         var from = Resolve(Option(a, "--from") ?? throw new ArgumentException("--from is required"), hex, names);
         var to = Resolve(Option(a, "--to") ?? throw new ArgumentException("--to is required"), hex, names);
