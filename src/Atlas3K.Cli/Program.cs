@@ -98,6 +98,8 @@ switch (command)
         return CollabCommands.Run(paths, c, args.Skip(1).ToArray());
     case var c when BuildCommands.Names.Contains(c):
         return BuildCommands.Run(paths, c, args.Skip(1).ToArray());
+    case var c when RouteCommands.Names.Contains(c):
+        return RouteCommands.Run(paths, c, args.Skip(1).ToArray());
     case var c when AiPathfindingCommands.Names.Contains(c):
         return AiPathfindingCommands.Run(paths, c, args.Skip(1).ToArray());
     case var c when BattleBuildCommands.Names.Contains(c):
@@ -116,6 +118,9 @@ switch (command)
         Console.WriteLine("          parity <builtDir> <referenceDir> [--mask-junk] [--json]");
         Console.WriteLine("          hlp-spd [--in <dir: pathfinding.ppd + map_data.esf>] [--out <dir>] [--compare <dir with reference hlp/spd>] [--only hlp|spd] [--legacy-stl]");
         Console.WriteLine("                                         campaign AI pathfinding data (hlp_data.esf / spd_data.esf) without the game");
+        Console.WriteLine("          route --from <region key|name|x,y> --to <..> [--via x,y].. [--avoid x,y,r].. [--ppd P] [--hex H] [--slots hex] [--roads-from-hex H2] [--loc tsv] [--png out] [--csv out] [--json]");
+        Console.WriteLine("                                         the game's cheapest army route, per-step cost (road / terrain / bridge / beach / slot)");
+        Console.WriteLine("          ghost-roads [--hex H] [--box x0,x1,y0,y1] [--json out]   painted roads the ppd road tracer never reaches");
         Console.WriteLine("          validate-tilemap [--tilemap <png>] [--climate-dir <dir>] [--db <_tile_database>] [--simulate] [--overlay <png>] [--tilemap-only] [--json]");
         Console.WriteLine("                                         pre-flight check of tile_map.png before Tilemap (exit 1 on errors)");
         Console.WriteLine("          validate-tilemap --pass-order <db|0-5|tile:<name>>   tile-matching diagnostics (candidate order, tile links)");

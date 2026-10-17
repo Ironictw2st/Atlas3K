@@ -41,6 +41,8 @@ public sealed class CampaignTileView : FrameworkElement
     public IReadOnlyList<(int Col, int Row, byte Kind)>? Markers { get; set; }
     /// <summary>Line tool waypoints, drawn as a polyline.</summary>
     public List<(int Col, int Row)> LinePoints { get; } = [];
+    /// <summary>Army route overlay: hex-to-hex steps with their colour (step kind), drawn over the map.</summary>
+    public List<(int FromCol, int FromRow, int ToCol, int ToRow, Color Colour)> Route { get; } = [];
 
     public event Action<(int Col, int Row)?>? HoverChanged;
     /// <summary>Left button down / drag / up on a hex (up passes null when released outside the map).</summary>
@@ -193,6 +195,15 @@ public sealed class CampaignTileView : FrameworkElement
             for (var i = 1; i < LinePoints.Count; i++)
                 dc.DrawLine(pen, HexToScreen(LinePoints[i - 1].Col, LinePoints[i - 1].Row), HexToScreen(LinePoints[i].Col, LinePoints[i].Row));
             foreach (var p in LinePoints) dc.DrawEllipse(Brushes.Cyan, null, HexToScreen(p.Col, p.Row), 3, 3);
+        }
+        if (Route.Count > 0)
+        {
+            var width = Math.Clamp(1.2 / View.Scale / _dpiScale, 2.5, 7);
+            var outline = new Pen(Brushes.Black, width + 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            foreach (var s in Route) dc.DrawLine(outline, HexToScreen(s.FromCol, s.FromRow), HexToScreen(s.ToCol, s.ToRow));
+            foreach (var s in Route)
+                dc.DrawLine(new Pen(new SolidColorBrush(s.Colour), width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+                            HexToScreen(s.FromCol, s.FromRow), HexToScreen(s.ToCol, s.ToRow));
         }
         if (Markers is { Count: > 0 } markers && View.Scale > 0.6)
         {
