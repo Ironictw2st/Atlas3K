@@ -33,6 +33,7 @@ static class RouteCommands
 
     public static int Run(ProjectPaths paths, string command, string[] a)
     {
+        paths = MapCatalog.WithRememberedMap(paths, AppSettings.Current);   // no --map: the map the app has open, not vanilla
         var hexPath = Option(a, "--hex") ?? Path.Combine(paths.AkDesignCampaignMapDir, "map.hex");
         var hex = MapHexFile.Read(hexPath);
         return command == "ghost-roads" ? Ghosts(hex, a) : Route(paths, hex, a);

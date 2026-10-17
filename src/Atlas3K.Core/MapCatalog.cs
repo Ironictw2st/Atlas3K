@@ -108,12 +108,17 @@ public static class MapCatalog
             .ToList();
     }
 
+    /// <summary><paramref name="paths"/> on the remembered map (<see cref="AppSettings.MapName"/>) unless the command
+    /// line named one: the tool windows and the route verbs would otherwise open the vanilla default map.</summary>
+    public static ProjectPaths WithRememberedMap(ProjectPaths paths, AppSettings settings) =>
+        !string.IsNullOrWhiteSpace(settings.MapName) && paths.MapName == DefaultMap ? paths with { MapName = settings.MapName.Trim() } : paths;
+
     /// <summary>The Start screen's paths: <paramref name="paths"/> with the remembered map, kit and linked packs
     /// (<see cref="AppSettings.MapName"/>, <see cref="AppSettings.LinkedPacks"/>), keeping anything set on the command
     /// line (a non-default map, <c>--pack</c>).</summary>
     public static ProjectPaths WithSelection(ProjectPaths paths, AppSettings settings)
     {
-        if (!string.IsNullOrWhiteSpace(settings.MapName) && paths.MapName == DefaultMap) paths = paths with { MapName = settings.MapName.Trim() };
+        paths = WithRememberedMap(paths, settings);
         if (paths.ModPacks.Count == 0)
         {
             var linked = settings.LinkedPacks.Where(File.Exists).ToList();

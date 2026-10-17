@@ -119,6 +119,20 @@ public class MapCatalogTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void WithRememberedMap_uses_settings_map_only_without_a_command_line_map()
+    {
+        var s = new AppSettings { MapName = " 3k_190e_expanded_map ", LinkedPacks = ["x.pack"] };
+        var paths = MapCatalog.WithRememberedMap(TestKits.VanillaPaths, s);
+        Assert.Equal("3k_190e_expanded_map", paths.MapName);
+        Assert.Empty(paths.ModPacks);                                        // packs are the Start screen's business
+        Assert.EndsWith(Path.Combine("campaign_maps", "3k_190e_expanded_map"), paths.AkWorkingCampaignMapDir);
+
+        var cli = TestKits.VanillaPaths with { MapName = "cli_map" };
+        Assert.Equal("cli_map", MapCatalog.WithRememberedMap(cli, s).MapName);
+        Assert.Equal(MapCatalog.DefaultMap, MapCatalog.WithRememberedMap(TestKits.VanillaPaths, new AppSettings()).MapName);
+    }
 }
 
 public class SourceGuardTests

@@ -40,7 +40,7 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnLastWindowClose;
         }
 
-        var paths = ProjectPaths.FromArgs(e.Args, out var rest);
+        var paths = MapCatalog.WithRememberedMap(ProjectPaths.FromArgs(e.Args, out var rest), AppSettings.Current);
         int Flag(string name) => Array.FindIndex(rest, a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
         string? Value(int i) => i >= 0 && i + 1 < rest.Length && !rest[i + 1].StartsWith("--") ? rest[i + 1] : null;
         int battle = Flag("--battle"), tiles = Flag("--tile-editor"), tileErrors = Flag("--tile-errors"), scene = Flag("--scene"), build = Flag("--build"), painter = Flag("--painter");
