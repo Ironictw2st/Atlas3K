@@ -52,6 +52,13 @@ static class RouteCommands
             var inPpd = new HashSet<int>(ppd.Roads.SelectMany(r => r.Hexes).Select(h => h.Y * hex.Width + h.X));
             var used = Enumerable.Range(0, t.Used.Length).Where(i => t.Used[i]).ToHashSet();
             Console.WriteLine($"vs ppd: ppd road hexes {inPpd.Count}, traced {used.Count}, traced-not-in-ppd {used.Count(h => !inPpd.Contains(h))}, ppd-not-traced {inPpd.Count(h => !used.Contains(h))}");
+            var ppdMask = new byte[t.Used.Length];
+            foreach (var (_, hs) in ppd.Roads)
+                foreach (var (x, y, m) in hs) ppdMask[y * hex.Width + x] |= m;
+            var walked = t.WalkedMasks();
+            var diff = Enumerable.Range(0, walked.Length).Where(i => walked[i] != ppdMask[i]).ToList();
+            Console.WriteLine($"edge masks: {diff.Count} hexes differ from the ppd's (walked edges)" +
+                              (diff.Count > 0 ? ": " + string.Join(" ", diff.Take(12).Select(i => $"{i % hex.Width},{i / hex.Width} {walked[i]}/{ppdMask[i]}")) : ""));
         }
         if (Option(a, "--box") is { } b)
         {

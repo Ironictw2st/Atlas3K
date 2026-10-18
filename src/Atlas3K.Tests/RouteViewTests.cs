@@ -65,21 +65,57 @@ public class RouteViewTests
         Assert.Equal(expected, Cost(from, to, Hex, null, slotsFromHex: true));
     }
 
-    /// <summary>The tracer reproduces CAIME's ppd roads exactly: road hexes of two native builds vs their input map.hex.</summary>
+    private const string Compare = @"Z:\Claude\TerryClone\output\mapworker\path_compare";
+
+    /// <summary>The tracer reproduces CAIME's ppd roads exactly: road hexes AND edge masks (only the edges routes walk)
+    /// of native builds and CA's vanilla ppd vs their input map.hex.</summary>
     [Theory]
-    [InlineData("main190_bugfix_20261015_133235")]
-    [InlineData("main190_bugfix_20261015_141454")]
-    public void RoadTracer_MatchesBuiltPpd(string build)
+    [InlineData(@"main190_bugfix_20261015_133235\hex\map.hex", @"main190_bugfix_20261015_133235\wc\pathfinding.ppd")]
+    [InlineData(@"main190_bugfix_20261015_141454\hex\map.hex", @"main190_bugfix_20261015_141454\wc\pathfinding.ppd")]
+    [InlineData(Compare + @"\in191\map.hex", Compare + @"\in191\pathfinding.ppd")]      // 17 Oct 19:15 build (pathfix)
+    [InlineData(Compare + @"\invan\map.hex", Compare + @"\invan\pathfinding.ppd")]      // CA vanilla dlc07
+    public void RoadTracer_MatchesBuiltPpd(string hexFile, string ppdFile)
     {
-        var dir = Path.Combine(Backups, build);
-        string hexPath = Path.Combine(dir, @"hex\map.hex"), ppdPath = Path.Combine(dir, @"wc\pathfinding.ppd");
+        string hexPath = Path.Combine(Backups, hexFile), ppdPath = Path.Combine(Backups, ppdFile);
         if (!Have(hexPath, ppdPath)) return;
         var hex = MapHexFile.Read(hexPath);
         var t = RoadTracer.Trace(hex);
         var ppd = PathfindingPpd.Read(ppdPath);
         var inPpd = ppd.Roads.SelectMany(r => r.Hexes).Select(h => h.Y * hex.Width + h.X).ToHashSet();
         var used = Enumerable.Range(0, t.Used.Length).Where(i => t.Used[i]).ToHashSet();
-        Assert.True(inPpd.SetEquals(used), $"{build}: ppd {inPpd.Count} road hexes, traced {used.Count}");
+        Assert.True(inPpd.SetEquals(used), $"{hexFile}: ppd {inPpd.Count} road hexes, traced {used.Count}");
+        var ppdMask = new byte[t.Used.Length];
+        foreach (var (_, hs) in ppd.Roads)
+            foreach (var (x, y, m) in hs) ppdMask[y * hex.Width + x] |= m;
+        var walked = t.WalkedMasks();
+        Assert.Equal(0, Enumerable.Range(0, walked.Length).Count(i => walked[i] != ppdMask[i]));
+    }
+
+    /// <summary>A painted cross-link no route walks is not a road: with full map.hex masks the preview made Wudu's
+    /// capital -> resource 1 cost 5780; the built ppd (and the walked-edge preview) say 6180.</summary>
+    [Fact]
+    public void ApplyRoads_UsesWalkedEdges_LikeCaime()
+    {
+        string hexPath = Compare + @"\in191\map.hex", ppdPath = Compare + @"\in191\pathfinding.ppd";
+        if (!Have(hexPath, ppdPath)) return;
+        var hex = MapHexFile.Read(hexPath);
+        var regions = MapDataRegions.Read(Compare + @"\in191\map_data.esf");
+        HashSet<int> Main(string key)
+        {
+            var s = new HashSet<int>();
+            for (var y = 0; y < hex.Height; y++)
+            for (var x = 0; x < hex.Width; x++)
+                if (hex.SlotAt(x, y) == 0 && hex.RegionAt(x, y) == key) s.Add(y * hex.Width + x);
+            return s;
+        }
+        ulong Total(bool preview)
+        {
+            var ppd = PathfindingPpd.Read(ppdPath);
+            if (preview) RoadTracer.ApplyRoads(ppd, hex);
+            return new RouteFinder(new CampaignPathGrid(ppd, regions)).Find(Main("3k_main_wudu_capital"), Main("3k_main_wudu_resource_1"))!.Total;
+        }
+        Assert.Equal(6180UL, Total(false));
+        Assert.Equal(Total(false), Total(true));
     }
 
     [Fact]

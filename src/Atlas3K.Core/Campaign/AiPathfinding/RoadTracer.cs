@@ -40,15 +40,36 @@ public sealed class RoadTracer
     public int GhostCount => Ghosts().Count();
     public int RoadHexCount { get { var n = 0; for (var y = 0; y < Height; y++) for (var x = 0; x < Width; x++) if (_hex.RoadAt(x, y) != 0) n++; return n; } }
 
-    /// <summary>The traced roads as a ppd road layer (one segment, every used hex with its full road mask), for
+    /// <summary>The traced roads as a ppd road layer (one segment, every used hex with the edges routes walk), for
     /// previewing a map.hex road edit in <see cref="CampaignPathGrid"/> before a build.</summary>
     public (List<(ushort From, ushort To)> RegionPairs, List<(ushort X, ushort Y, byte Mask)> Hexes) RoadLayer()
     {
+        var mask = WalkedMasks();
         var hexes = new List<(ushort, ushort, byte)>();
         for (var y = 0; y < Height; y++)
         for (var x = 0; x < Width; x++)
-            if (Used[y * Width + x]) hexes.Add(((ushort)x, (ushort)y, (byte)_hex.RoadAt(x, y)));
+            if (Used[y * Width + x]) hexes.Add(((ushort)x, (ushort)y, mask[y * Width + x]));
         return ([], hexes);
+    }
+
+    /// <summary>Per hex, the road edges some registered route walks (CAIME's segment masks, OR-ed). A painted edge
+    /// between two used hexes that no route walks (e.g. a cross-link between two chains) is not a road in the ppd.</summary>
+    public byte[] WalkedMasks()
+    {
+        var mask = new byte[Width * Height];
+        foreach (var (_, _, hexes) in Routes)
+            for (var i = 0; i + 1 < hexes.Length; i++)
+            {
+                int a = hexes[i], b = hexes[i + 1];
+                for (var d = 0; d < 6; d++)
+                    if (Neighbour(a % Width, a / Width, d, out var nx, out var ny) && ny * Width + nx == b)
+                    {
+                        mask[a] |= (byte)(1 << d);
+                        mask[b] |= (byte)(1 << (d + 3) % 6);
+                        break;
+                    }
+            }
+        return mask;
     }
 
     /// <summary>Replaces <paramref name="ppd"/>'s road segments with the roads traced from <paramref name="hex"/>.</summary>
