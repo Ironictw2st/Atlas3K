@@ -23,6 +23,16 @@ public sealed class PendingExpansion
         NewWorldHeight = result.NewWorldHeight;
     }
 
+    /// <summary>Sets the whole state, e.g. from a saved painter session.</summary>
+    public void Restore(HexPadding padding, double shiftX, double shiftZ, float newWorldWidth, float newWorldHeight)
+    {
+        Padding = padding;
+        ShiftX = shiftX;
+        ShiftZ = shiftZ;
+        NewWorldWidth = newWorldWidth;
+        NewWorldHeight = newWorldHeight;
+    }
+
     public void Clear()
     {
         Padding = default;

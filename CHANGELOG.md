@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Terrain painter sessions** (*File › Save painter session*, Ctrl+S; *Save painter session as…*; *Open painter session…*):
+  - Saves the land height, sea height, ground textures (both blend channels), trees, the tree edit log and a pending
+    canvas expansion into one `.a3kpaint` file (default `output\painter\<map>\<map>.a3kpaint`).
+  - Edits now survive closing the painter without an Assembly Kit export and a BOB rebuild.
+  - Saves are atomic, and the previous save is kept as `<file>.a3kpaint.bak`.
+- **Open from Assembly Kit export** (painter *File* menu):
+  - Reads the land, sea and ground textures back from the kit's terrain folder, or from an `output\ak_export` test
+    export, so an export opens again without a rebuild.
+  - Trees stay as they are, because the kit keeps them only as a per-hex paint.
+- **Unsaved-changes prompt:** closing the painter with unsaved edits asks Save / Discard / Cancel. The title shows `*`
+  while there are unsaved edits.
+- **Sea height editing in the painter:**
+  - A new *Height target* (Land / Sea surface) applies Raise, Lower, Smooth, Flatten and Noise to the water level.
+  - A new *Set height to value* tool, with a *Sea level* button for the vanilla 14219.
+  - The sea map is half resolution, so sea brushes are coarser.
+  - *Export to Assembly Kit* writes the edited sea height.
+
 ## 0.1.0-alpha.5 (2026-10-22)
 
 - **Fix: campaign AI blind on maps over 1024 hexes.** `spd_data.esf` (the AI's distance table) is now written for the

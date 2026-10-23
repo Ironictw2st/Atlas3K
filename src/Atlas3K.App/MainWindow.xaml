@@ -7,10 +7,16 @@
     <Window.InputBindings>
         <KeyBinding Key="Z" Modifiers="Ctrl" Command="{x:Static local:MainWindow.UndoCommand}"/>
         <KeyBinding Key="Y" Modifiers="Ctrl" Command="{x:Static local:MainWindow.RedoCommand}"/>
+        <KeyBinding Key="S" Modifiers="Ctrl" Command="{x:Static local:MainWindow.SaveCommand}"/>
     </Window.InputBindings>
     <DockPanel>
         <Menu x:Name="MainMenu" DockPanel.Dock="Top" local:Walkthrough.Spot="painter.menu">
             <MenuItem Header="_File">
+                <MenuItem Header="_Save painter session" InputGestureText="Ctrl+S" Command="{x:Static local:MainWindow.SaveCommand}"/>
+                <MenuItem Header="Save painter session _as..." Click="SaveSessionAs_Click"/>
+                <MenuItem Header="_Open painter session..." Click="OpenSession_Click"/>
+                <MenuItem Header="Open from Assembly Kit e_xport..." Click="OpenAk_Click"/>
+                <Separator/>
                 <MenuItem Header="_Export to Assembly Kit..." Click="ExportAk_Click"/>
                 <MenuItem Header="Export _trees list..." Click="ExportTrees_Click"/>
                 <Separator/>
@@ -60,11 +66,27 @@
                             <RadioButton x:Name="ToolSmooth" Content="Smooth" Checked="Tool_Changed"/>
                             <RadioButton x:Name="ToolFlatten" Content="Flatten (to click height)" Checked="Tool_Changed"/>
                             <RadioButton x:Name="ToolNoise" Content="Noise" Checked="Tool_Changed"/>
+                            <RadioButton x:Name="ToolSetValue" Content="Set height to value" Checked="Tool_Changed"/>
                             <RadioButton x:Name="ToolPaint" Content="Paint ground texture" Checked="Tool_Changed"/>
                             <RadioButton x:Name="ToolTreePlace" Content="Trees: place (click / drag)" Checked="Tool_Changed"/>
                             <RadioButton x:Name="ToolTreeScatter" Content="Trees: scatter forest" Checked="Tool_Changed"/>
                             <RadioButton x:Name="ToolTreeErase" Content="Trees: erase" Checked="Tool_Changed"/>
                             <TextBlock Text="Ctrl+right-click picks from the map: the ground texture under the cursor, or with a tree tool the nearest tree's species. Ctrl+Shift+right-click picks the other one."
+                                       Foreground="{StaticResource DimText}" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Expander>
+
+                    <Expander Header="Height target" IsExpanded="True" local:Walkthrough.Spot="painter.target">
+                        <StackPanel Margin="4,4,0,6">
+                            <RadioButton x:Name="TargetLand" GroupName="HeightTarget" Content="Land (ground and sea floor)" IsChecked="True" Checked="Tool_Changed"/>
+                            <RadioButton x:Name="TargetSea" GroupName="HeightTarget" Content="Sea surface (water level)" Checked="Tool_Changed"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                <TextBlock Text="Value (raw u16) " VerticalAlignment="Center"/>
+                                <TextBox x:Name="SetValueBox" Width="64" Text="14219" TextChanged="Brush_Changed"/>
+                                <Button x:Name="SeaLevelButton" Content="Sea level" Margin="6,0,0,0" Padding="6,0" Click="SeaLevel_Click"
+                                        ToolTip="Set to value 14219: the vanilla sea surface (the sea height map is flat 14219 over the open sea)"/>
+                            </StackPanel>
+                            <TextBlock Text="The height tools edit the chosen raster. Water shows wherever the sea surface is above the land. The sea map is half resolution, so sea brushes are coarser."
                                        Foreground="{StaticResource DimText}" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Expander>

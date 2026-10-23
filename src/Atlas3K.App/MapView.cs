@@ -70,6 +70,16 @@ public sealed class MapView : FrameworkElement
         Invalidate();
     }
 
+    /// <summary>Shows the map pixel rectangle (x0, y0)-(x1, y1), centred.</summary>
+    public void FitTo(double x0, double y0, double x1, double y1)
+    {
+        if (Terrain == null || ActualWidth < 1) return;
+        var (w, h) = PixelSize();
+        var scale = Math.Max((x1 - x0) / w, (y1 - y0) / h);
+        View = new Viewport((x0 + x1 - w * scale) / 2, (y0 + y1 - h * scale) / 2, scale);
+        Invalidate();
+    }
+
     /// <summary>Screen (DIP) point → lf map pixel.</summary>
     public (double X, double Y) ToMap(Point p) => View.ScreenToMap(p.X * _dpiScale, p.Y * _dpiScale);
 

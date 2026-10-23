@@ -16,6 +16,7 @@ public partial class MainWindow : Window
 {
     public static readonly RoutedCommand UndoCommand = new();
     public static readonly RoutedCommand RedoCommand = new();
+    public static readonly RoutedCommand SaveCommand = new();
 
     private readonly ProjectPaths _paths;
     private TerrainData? _terrain;
@@ -30,6 +31,15 @@ public partial class MainWindow : Window
     private readonly Core.Operations.PendingExpansion _pending = new();
     private readonly TreeEditLog _treeLog = new();
     private TreeBrush? _treeBrush;
+    private readonly RasterHeightBrush _rasterBrush = new();
+
+    /// <summary>The painter session file last saved or opened (null: none yet, Ctrl+S uses the default path).</summary>
+    private string? _sessionPath;
+    /// <summary>Undo step at the last save or open; any other top means unsaved edits.</summary>
+    private IUndoable? _savedTop;
+    /// <summary>A change outside the undo stack (canvas expansion) since the last save.</summary>
+    private bool _unsavedOther;
+    private bool _closeAnswered;
 
     public MainWindow() : this(ProjectPaths.FromArgs(Environment.GetCommandLineArgs().Skip(1).ToArray(), out _)) { }
 
@@ -44,6 +54,10 @@ public partial class MainWindow : Window
         LaunchBobItem.Visibility = AppSettings.Current.DeveloperMode ? Visibility.Visible : Visibility.Collapsed;
         CommandBindings.Add(new CommandBinding(UndoCommand, (_, _) => Map.Undo.Undo(), (_, e) => e.CanExecute = Map.Undo.CanUndo));
         CommandBindings.Add(new CommandBinding(RedoCommand, (_, _) => Map.Undo.Redo(), (_, e) => e.CanExecute = Map.Undo.CanRedo));
+        CommandBindings.Add(new CommandBinding(SaveCommand, async (_, _) => await SaveSessionAsync(_sessionPath ?? PainterSession.DefaultPath(_paths)),
+            (_, e) => e.CanExecute = _terrain != null && IsEnabled));
+        Map.Undo.Changed += UpdateTitle;
+        Closing += Window_Closing;
         Map.HoverChanged += UpdateStatus;
         Map.Picked += Pick;
         Map.Reference = ReferenceImage.For(paths.MapName);
@@ -73,6 +87,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "Load failed: " + ex.Message;
             ErrorDialog.Show(this, $"Could not load the map {_paths.MapName} from {_paths.VanillaRoot}.", ex);
+            _loaded.TrySetException(ex);
             return;
         }
 
@@ -86,7 +101,201 @@ public partial class MainWindow : Window
         Map.Undo.Changed += PopulateTreeList;
         SeasonCombo.ItemsSource = new[] { "All seasons" }.Concat(TreeDatabase.SeasonNames).ToList();
         SeasonCombo.SelectedIndex = 0;
-        StatusText.Text = $"Loaded: {_terrain!.Width}x{_terrain.HeightPx} terrain, {_trees!.TotalInstances:N0} trees in {_trees.Types.Count} species.";
+        StatusText.Text = $"Loaded: {_terrain!.Width}x{_terrain.HeightPx} terrain, {_trees!.TotalInstances:N0} trees in {_trees.Types.Count} species." +
+                          (File.Exists(PainterSession.DefaultPath(_paths)) ? "   A saved painter session exists: File › Open painter session." : "");
+        MarkSaved();
+        _loaded.TrySetResult();
+    }
+
+    // ---------------------------------------------------------------- painter sessions
+
+    private bool IsDirty => _terrain != null && (Map.Undo.Top != _savedTop || _unsavedOther);
+
+    private void MarkSaved()
+    {
+        _savedTop = Map.Undo.Top;
+        _unsavedOther = false;
+        UpdateTitle();
+    }
+
+    private void UpdateTitle() =>
+        Title = AppInfo.Title($"Terrain painter — {_paths.MapName}" +
+                              (_sessionPath != null ? $" ({Path.GetFileName(_sessionPath)})" : "") + (IsDirty ? " *" : ""));
+
+    internal async Task<bool> SaveSessionAsync(string path)
+    {
+        if (_terrain == null) return false;
+        IsEnabled = false;
+        StatusText.Text = $"Saving {path} ...";
+        try
+        {
+            var (terrain, trees) = (_terrain, _trees);
+            await Task.Run(() => PainterSession.Save(path, _paths.MapName, terrain, trees, _treeLog, _pending));
+            _sessionPath = path;
+            MarkSaved();
+            var backup = PainterSession.BackupPath(path);
+            StatusText.Text = $"Saved painter session {path}" + (File.Exists(backup) ? $" (previous save kept as {Path.GetFileName(backup)})" : "");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Save failed: " + ex.Message;
+            ErrorDialog.Show(this, $"Could not save the painter session to {path}.", ex);
+            return false;
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+    }
+
+    private async void SaveSessionAs_Click(object sender, RoutedEventArgs e)
+    {
+        if (_terrain == null) return;
+        var path = _sessionPath ?? PainterSession.DefaultPath(_paths);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save painter session", Filter = $"Painter session (*{PainterSession.Extension})|*{PainterSession.Extension}",
+            InitialDirectory = Path.GetDirectoryName(path), FileName = Path.GetFileName(path),
+        };
+        if (dialog.ShowDialog(this) == true) await SaveSessionAsync(dialog.FileName);
+    }
+
+    /// <summary>Before replacing the map: offers to save unsaved edits. False = the user cancelled (or the save failed).</summary>
+    private async Task<bool> ConfirmReplaceAsync(string action)
+    {
+        if (!IsDirty) return true;
+        var answer = MessageBox.Show(this, $"Save the painter session before {action}?\n\nYour edits since the last save would be lost.",
+            "Terrain painter", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        return answer == MessageBoxResult.No
+               || answer == MessageBoxResult.Yes && await SaveSessionAsync(_sessionPath ?? PainterSession.DefaultPath(_paths));
+    }
+
+    private async void OpenSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (_terrain == null || !await ConfirmReplaceAsync("opening another session")) return;
+        var dir = Path.GetDirectoryName(_sessionPath ?? PainterSession.DefaultPath(_paths))!;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Open painter session", Filter = $"Painter session (*{PainterSession.Extension})|*{PainterSession.Extension}",
+            InitialDirectory = Directory.Exists(dir) ? dir : _paths.OutputRoot,
+        };
+        if (dialog.ShowDialog(this) == true) await OpenSessionAsync(dialog.FileName);
+    }
+
+    internal async Task<bool> OpenSessionAsync(string path, bool ask = true)
+    {
+        if (_terrain == null || _textures == null) return false;
+        IsEnabled = false;
+        StatusText.Text = $"Opening {path} ...";
+        try
+        {
+            var arrays = _terrain.TextureArrays;
+            var loaded = await Task.Run(() => PainterSession.Load(path, arrays));
+            if (ask && !loaded.Header.MapName.Equals(_paths.MapName, StringComparison.OrdinalIgnoreCase)
+                && MessageBox.Show(this, $"This session was saved for {loaded.Header.MapName}; the painter has {_paths.MapName} open. Open it anyway?",
+                    "Open painter session", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+            {
+                StatusText.Text = "Open cancelled.";
+                return false;
+            }
+            Replace(loaded.Terrain, loaded.Trees ?? _trees!);
+            PainterSession.Restore(loaded.Header, _treeLog, _pending);
+            _sessionPath = path;
+            MarkSaved();
+            StatusText.Text = $"Opened painter session {Path.GetFileName(path)} (saved {loaded.Header.Saved:yyyy-MM-dd HH:mm}): " +
+                              $"{_terrain.Width}x{_terrain.HeightPx} terrain, {_trees!.TotalInstances:N0} trees" +
+                              (_pending.IsEmpty ? "." : ", with a canvas expansion still to export.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Open failed: " + ex.Message;
+            ErrorDialog.Show(this, $"Could not open the painter session {path}.", ex);
+            return false;
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+    }
+
+    private async void OpenAk_Click(object sender, RoutedEventArgs e)
+    {
+        if (_terrain == null || !await ConfirmReplaceAsync("opening the Assembly Kit terrain")) return;
+        var testExport = Path.Combine(_paths.OutputRoot, "ak_export");
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = @"Assembly Kit terrain folder (raw_data\terrain\campaigns\<map>, or the output\ak_export test folder)",
+            InitialDirectory = Directory.Exists(_paths.AkTerrainDir) ? _paths.AkTerrainDir : Directory.Exists(testExport) ? testExport : _paths.OutputRoot,
+        };
+        if (dialog.ShowDialog(this) == true) await OpenAkAsync(dialog.FolderName);
+    }
+
+    /// <summary>Land height, sea height and ground textures from a kit terrain folder (the kit, or an export test folder),
+    /// so an Assembly Kit export opens again without a BOB rebuild. Trees and the second blend channel stay as they are.</summary>
+    internal async Task<bool> OpenAkAsync(string dir)
+    {
+        if (_terrain == null || _trees == null) return false;
+        IsEnabled = false;
+        StatusText.Text = $"Reading the kit terrain in {dir} ...";
+        try
+        {
+            var map = _paths.MapName;
+            var (height, sea, group) = await Task.Run(() => PainterSession.ReadAkTerrain(dir, map));
+            if (height.Width != _terrain.Width || height.Height != _terrain.HeightPx || group.Width != height.Width || group.Height != height.Height
+                || sea.Width != _terrain.SeaHeight.Width || sea.Height != _terrain.SeaHeight.Height)
+                throw new InvalidDataException(
+                    $"The kit terrain is {height.Width}x{height.Height} (sea {sea.Width}x{sea.Height}, textures {group.Width}x{group.Height}); " +
+                    $"the painter's map is {_terrain.Width}x{_terrain.HeightPx} (sea {_terrain.SeaHeight.Width}x{_terrain.SeaHeight.Height}). " +
+                    "After a canvas expansion, open your saved painter session instead.");
+            Replace(new TerrainData(height, sea, group, _terrain.BlendExtra, _terrain.TextureArrays, _terrain.Coords), _trees);
+            _sessionPath = null;
+            MarkSaved();
+            StatusText.Text = $"Opened the kit terrain from {dir}: land, sea and ground textures. Trees are unchanged (the kit keeps them as a per-hex paint).";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Open failed: " + ex.Message;
+            ErrorDialog.Show(this, $"Could not open the Assembly Kit terrain in {dir}.", ex);
+            return false;
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+    }
+
+    /// <summary>Swaps in another terrain and tree list (an opened session or kit terrain); clears undo.</summary>
+    private void Replace(TerrainData terrain, CampaignTreeList trees)
+    {
+        var hidden = _treeOverlay?.HiddenTypes.ToList() ?? [];
+        _terrain = terrain;
+        _renderer = new TerrainRenderer(terrain, _textures!);
+        _trees = trees;
+        _treeOverlay = new TreeOverlay(trees, _treeDb);
+        foreach (var name in hidden) _treeOverlay.HiddenTypes.Add(name);
+        _treeBrush = new TreeBrush(trees, _treeDb, _treeLog) { HiddenSpecies = _treeOverlay.HiddenTypes };
+        Map.Trees = _treeOverlay;
+        Map.Load(terrain, _renderer);
+        Map.Undo.Clear();
+        Layers_Changed(this, new RoutedEventArgs());
+        Tool_Changed(this, new RoutedEventArgs());
+    }
+
+    private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_closeAnswered || !IsDirty) return;
+        var answer = MessageBox.Show(this,
+            "Save the painter session before closing?\n\nYes saves it, No discards the edits since the last save, Cancel keeps the painter open.",
+            "Terrain painter", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (answer == MessageBoxResult.No) return;
+        e.Cancel = true;
+        if (answer != MessageBoxResult.Yes || !await SaveSessionAsync(_sessionPath ?? PainterSession.DefaultPath(_paths))) return;
+        _closeAnswered = true;
+        Close();
     }
 
     private void PopulateTextureList()
@@ -170,11 +379,23 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded) return;
         TerrainBrush? brush = null;
-        if (ToolRaise.IsChecked == true) { _heightBrush.Mode = HeightMode.Raise; brush = _heightBrush; }
-        else if (ToolLower.IsChecked == true) { _heightBrush.Mode = HeightMode.Lower; brush = _heightBrush; }
-        else if (ToolSmooth.IsChecked == true) { _heightBrush.Mode = HeightMode.Smooth; brush = _heightBrush; }
-        else if (ToolFlatten.IsChecked == true) { _heightBrush.Mode = HeightMode.Flatten; brush = _heightBrush; }
-        else if (ToolNoise.IsChecked == true) { _heightBrush.Mode = HeightMode.Noise; brush = _heightBrush; }
+        (KitHeightMode Kit, HeightMode Land)? height =
+            ToolRaise.IsChecked == true ? (KitHeightMode.Raise, HeightMode.Raise)
+            : ToolLower.IsChecked == true ? (KitHeightMode.Lower, HeightMode.Lower)
+            : ToolSmooth.IsChecked == true ? (KitHeightMode.Smooth, HeightMode.Smooth)
+            : ToolFlatten.IsChecked == true ? (KitHeightMode.Flatten, HeightMode.Flatten)
+            : ToolNoise.IsChecked == true ? (KitHeightMode.Noise, HeightMode.Noise)
+            : ToolSetValue.IsChecked == true ? (KitHeightMode.SetValue, HeightMode.Flatten)
+            : null;
+        var sea = TargetSea.IsChecked == true;
+        // the sea surface, and Set-to-value on either raster, go through the kit brush; land keeps the painter's own
+        if (height is (var kit, _) && (sea || kit == KitHeightMode.SetValue))
+        {
+            _rasterBrush.Target = sea ? PainterHeightTarget.Sea : PainterHeightTarget.Land;
+            _rasterBrush.Mode = kit;
+            brush = _rasterBrush;
+        }
+        else if (height is (_, var land)) { _heightBrush.Mode = land; brush = _heightBrush; }
         else if (ToolPaint.IsChecked == true) brush = _blendBrush;
         else if (_treeBrush != null && ToolTreePlace.IsChecked == true) { _treeBrush.Mode = TreeBrushMode.Place; brush = _treeBrush; }
         else if (_treeBrush != null && ToolTreeScatter.IsChecked == true) { _treeBrush.Mode = TreeBrushMode.Scatter; brush = _treeBrush; }
@@ -186,7 +407,7 @@ public partial class MainWindow : Window
     private void Brush_Changed(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
-        foreach (var brush in new TerrainBrush?[] { _heightBrush, _blendBrush, _treeBrush })
+        foreach (var brush in new TerrainBrush?[] { _heightBrush, _rasterBrush, _blendBrush, _treeBrush })
         {
             if (brush == null) continue;
             brush.Radius = RadiusSlider.Value;
@@ -195,6 +416,12 @@ public partial class MainWindow : Window
         }
         if (TextureList.SelectedItem is StackPanel { Tag: int group })
             _blendBrush.Group = (byte)group;
+        if (ushort.TryParse(SetValueBox.Text.Trim(), out var value))
+        {
+            _rasterBrush.Value = value;
+            SetValueBox.ClearValue(BorderBrushProperty);
+        }
+        else SetValueBox.BorderBrush = Brushes.IndianRed;
         if (_treeBrush != null)
         {
             if (SpeciesCombo.SelectedItem is string species) _treeBrush.Species = species;
@@ -212,6 +439,15 @@ public partial class MainWindow : Window
 
     private void Brush_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => Brush_Changed(sender, (RoutedEventArgs)e);
     private void Brush_Changed(object sender, SelectionChangedEventArgs e) => Brush_Changed(sender, (RoutedEventArgs)e);
+    private void Brush_Changed(object sender, TextChangedEventArgs e) => Brush_Changed(sender, (RoutedEventArgs)e);
+
+    /// <summary>Set-to-value 14219 on the sea surface: the vanilla open-sea level.</summary>
+    private void SeaLevel_Click(object sender, RoutedEventArgs e)
+    {
+        SetValueBox.Text = KitTerrainEditSession.SeaLevel.ToString();
+        TargetSea.IsChecked = true;
+        ToolSetValue.IsChecked = true;
+    }
 
     private void Layers_Changed(object sender, RoutedEventArgs e)
     {
@@ -242,7 +478,8 @@ public partial class MainWindow : Window
         var groupName = group < _terrain.TextureArrays.Groups.Count ? _terrain.TextureArrays.Groups[group].Name : "?";
         StatusText.Text =
             $"world x {wx,7:F2}  z {wz,7:F2}   |   px {ix},{iy}   |   height {h} (y {HeightScale.ToWorld(h):F2})" +
-            $"{(sea > h ? $"  water depth {(sea - h) * HeightScale.UnitsPerStep:F2}" : "")}   |   texture {group} {groupName}" +
+            $"{(sea > h ? $"  water depth {(sea - h) * HeightScale.UnitsPerStep:F2}" : "")}" +
+            $"{(sea > h || TargetSea.IsChecked == true ? $"  sea surface {sea}" : "")}   |   texture {group} {groupName}" +
             $"   |   zoom {1 / Map.View.Scale:F2}x   |   undo steps: {Map.Undo.Count}" +
             (NearestTreeInfo(p.X, p.Y) is { } tree ? $"   |   {tree}" : "");
     }
@@ -354,6 +591,8 @@ public partial class MainWindow : Window
         _pending.Add(result);
         _treeLog.Shift(result.ShiftX, result.ShiftZ);
         Map.Undo.Clear();
+        _unsavedOther = true;
+        UpdateTitle();
         Map.FitToWindow();
         StatusText.Text = $"Expanded to {_terrain.Width}x{_terrain.HeightPx} px, world {result.NewWorldWidth:F2} x {result.NewWorldHeight:F2}. " +
                           "Export to the Assembly Kit to apply it to layers and AK maps.";

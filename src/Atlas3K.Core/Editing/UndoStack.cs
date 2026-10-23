@@ -17,6 +17,8 @@ public sealed class UndoStack
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     public int Count => _undo.Count;
+    /// <summary>The step Undo would revert next (null when there is none); compare it to mark a saved state.</summary>
+    public IUndoable? Top => _undo.TryPeek(out var top) ? top : null;
 
     public void Push(IUndoable action)
     {

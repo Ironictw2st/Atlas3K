@@ -29,7 +29,7 @@ public partial class App : Application
         }));
 
         // automation (self-tests, screenshots, camera tours) never gets a walkthrough over it
-        if (e.Args.Any(a => a.ToLowerInvariant() is "--selftest" or "--terrain-selftest" or "--props-selftest" or "--city-tour"
+        if (e.Args.Any(a => a.ToLowerInvariant() is "--selftest" or "--terrain-selftest" or "--props-selftest" or "--painter-selftest" or "--city-tour"
                                                    or "--region-tour" or "--shots" or "--no-walkthrough" or "--walkthrough-shots"))
             Walkthrough.Suppressed = true;
 
@@ -144,6 +144,9 @@ public partial class App : Application
         }
         if (rest.Length == 0) MainWindow.Loaded += async (_, _) => await UpdateWindow.CheckAtStartupAsync(MainWindow); // automation never
 
+        // --painter --painter-selftest <out dir>: the terrain painter's sea tools and sessions (writes only into <out dir>)
+        if (AppSettings.Current.DeveloperMode && MainWindow is MainWindow painterWindow && Value(Flag("--painter-selftest")) is { } painterDir)
+            _ = painterWindow.SelfTestAsync(Path.GetFullPath(painterDir));
         if (!AppSettings.Current.DeveloperMode || MainWindow is not Scene.SceneWindow sceneWindow) return;
         var selftest = Flag("--selftest");
         if (selftest >= 0 && Value(selftest) is { } dir)
