@@ -9,7 +9,7 @@ using Atlas3K.Formats.Maps;
 /// hlp-spd: builds a campaign map's hlp_data.esf / spd_data.esf from its pathfinding.ppd + map_data.esf (the native
 /// replacement for the game's reprocess_hlp_data / reprocess_spd_data) and optionally compares them with reference files.
 ///   hlp-spd --in &lt;dir with pathfinding.ppd, map_data.esf&gt; [--out &lt;dir&gt;] [--compare &lt;dir with reference esf&gt;]
-///           [--only hlp|spd] [--legacy-stl] [--threshold f] [--centre-blocked] [--threads n]
+///           [--only hlp|spd] [--legacy-stl] [--threshold f] [--centre-blocked] [--threads n] [--spd full|game]
 /// </summary>
 static class AiPathfindingCommands
 {
@@ -20,6 +20,14 @@ static class AiPathfindingCommands
         var i = Array.IndexOf(a, name);
         return i >= 0 && i + 1 < a.Length ? a[i + 1] : null;
     }
+
+    /// <summary>--spd full|game: spd layout on maps over 1024 hexes (full map = default; game = CA's 1024 fold).</summary>
+    public static SpdLayout SpdLayoutOption(string[] a) => Option(a, "--spd") switch
+    {
+        null or "full" => SpdLayout.FullMap,
+        "game" => SpdLayout.GameFold,
+        var v => throw new ArgumentException($"--spd {v}: expected full or game"),
+    };
 
     public static int Run(ProjectPaths paths, string command, string[] a)
     {
@@ -50,9 +58,11 @@ static class AiPathfindingCommands
             }
             var refPath = compare is null ? null : Path.Combine(compare, "spd_data.esf");
             var refSpd = refPath is not null && File.Exists(refPath) ? SpdData.Read(refPath) : null;
-            var spd = SpdBuilder.Build(grid, refSpd?.Timestamp ?? ts, maxThreads: threads);
+            var spd = SpdBuilder.Build(grid, refSpd?.Timestamp ?? ts, maxThreads: threads, layout: SpdLayoutOption(a));
             var bytes = spd.ToBytes();
             Console.WriteLine($"spd: {spd.Width}x{spd.Height} cells, {bytes.Length:N0} bytes in {t.Elapsed.TotalSeconds:F2} s");
+            if (SpdBuilder.ExceedsSparseMap(grid))
+                Console.WriteLine("note: " + AiPathfindingStep.LargeMapNote(ppd.Width, ppd.Height, spd, SpdLayoutOption(a)));
             if (outDir is not null) { Directory.CreateDirectory(outDir); File.WriteAllBytes(Path.Combine(outDir, "spd_data.esf"), bytes); }
             if (refPath is not null && File.Exists(refPath))
             {

@@ -49,6 +49,40 @@ public class HlpSpdTests
         if (Directory.Exists(Extracted)) Assert.True(maps >= 5, $"only {maps} vanilla maps found");
     }
 
+    /// <summary>On maps up to 1024 hexes the full-map and game-fold layouts are the same file.</summary>
+    [Fact]
+    public void Spd_FullMapLayout_EqualsGameFold_OnVanilla()
+    {
+        foreach (var dir in VanillaMapDirs().Take(2))
+        {
+            var grid = new Atlas3K.Core.Campaign.AiPathfinding.CampaignPathGrid(
+                Atlas3K.Formats.Maps.PathfindingPpd.Read(Path.Combine(dir, "pathfinding.ppd")),
+                Atlas3K.Core.Campaign.AiPathfinding.MapDataRegions.Read(Path.Combine(dir, "map_data.esf")));
+            var full = Atlas3K.Core.Campaign.AiPathfinding.SpdBuilder.Build(grid, 1).ToBytes();
+            var fold = Atlas3K.Core.Campaign.AiPathfinding.SpdBuilder.Build(grid, 1,
+                layout: Atlas3K.Core.Campaign.AiPathfinding.SpdLayout.GameFold).ToBytes();
+            Assert.True(full.AsSpan().SequenceEqual(fold), $"{dir}: layouts differ");
+        }
+    }
+
+    /// <summary>190E (1960×1211): the full-map layout covers hexes past 1023 that the game's fold leaves out
+    /// (docs/hlp_spd_1024_warning.md). Skipped when the extracted 190E map is missing.</summary>
+    [Fact]
+    public void Spd_FullMapLayout_CoversHexesBeyond1024_On190E()
+    {
+        const string dir = @"Z:\Claude\TerryClone\research\hlp1024\live\campaign_maps\3k_190e_expanded_map";
+        if (!File.Exists(Path.Combine(dir, "pathfinding.ppd"))) return;
+        var grid = new Atlas3K.Core.Campaign.AiPathfinding.CampaignPathGrid(
+            Atlas3K.Formats.Maps.PathfindingPpd.Read(Path.Combine(dir, "pathfinding.ppd")),
+            Atlas3K.Core.Campaign.AiPathfinding.MapDataRegions.Read(Path.Combine(dir, "map_data.esf")));
+        var full = Atlas3K.Core.Campaign.AiPathfinding.SpdBuilder.Build(grid, 1);
+        var fold = Atlas3K.Core.Campaign.AiPathfinding.SpdBuilder.Build(grid, 1,
+            layout: Atlas3K.Core.Campaign.AiPathfinding.SpdLayout.GameFold);
+        Assert.Equal((2, 0, 1023, 1023), (fold.X0, fold.Y0, fold.X1, fold.Y1));
+        Assert.True(full.X1 > 1900 && full.Y1 > 1200, $"full box {full.X0}..{full.X1} x {full.Y0}..{full.Y1}");
+        Assert.Equal(fold.Landmarks, full.Landmarks);
+    }
+
     /// <summary>The native hlp_data.esf is not byte-identical yet; guard the field-level parity reached on the vanilla
     /// maps (2026-10-05: dlc07 330/334 areas identical, 2394/2398 transitions with the same hexes, target and cost).</summary>
     [Fact]

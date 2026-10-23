@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Xml.Linq;
+using Atlas3K.Formats.Esf;
 using Atlas3K.Formats.Maps;
 
 namespace Atlas3K.Core.Campaign.AiPathfinding;
@@ -37,18 +38,18 @@ public sealed class AiPathfindingStep : ICampaignBuildStep
         var regions = MapDataRegions.Read(Input(ctx, "map_data.esf")!);
         var settings = DbSettings(ctx.Paths, notes);
         ctx.Log($"grid {ppd.Width}x{ppd.Height}, {regions.Regions.Count} region slots, road {settings.RoadCost}, beach {settings.LandToSeaCost}/{settings.SeaToLandCost}");
-        if (ppd.Width > SpdBuilder.SparseMapSize || ppd.Height > SpdBuilder.SparseMapSize)
-            notes.Add($"map is {ppd.Width}x{ppd.Height}: the game's spd table (CAI_SPARSE_MAP<1024>) folds hexes beyond 1023 onto the last 32 columns/rows; written the same way");
         var grid = new CampaignPathGrid(ppd, regions, settings);
         var timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         Directory.CreateDirectory(ctx.CampaignMapOutDir);
 
         var t = Stopwatch.StartNew();
-        var spd = SpdBuilder.Build(grid, timestamp, ctx.Log);
+        var spd = SpdBuilder.Build(grid, timestamp, ctx.Log, layout: ctx.SpdLayout);
         var spdPath = Path.Combine(ctx.CampaignMapOutDir, "spd_data.esf");
         File.WriteAllBytes(spdPath, spd.ToBytes());
         written.Add(spdPath);
         ctx.Log($"spd_data.esf {spd.Width}x{spd.Height} in {t.Elapsed.TotalSeconds:F1} s");
+        if (SpdBuilder.ExceedsSparseMap(grid))
+            notes.Add(LargeMapNote(ppd.Width, ppd.Height, spd, ctx.SpdLayout));
 
         t.Restart();
         var hlp = HlpBuilder.Build(ppd, regions, settings, timestamp, ctx.Log);
@@ -58,6 +59,14 @@ public sealed class AiPathfindingStep : ICampaignBuildStep
         ctx.Log($"hlp_data.esf {hlp.Nodes.Count} nodes in {t.Elapsed.TotalSeconds:F1} s");
         return new StepResult(Name, written, notes, sw.Elapsed);
     }
+
+    /// <summary>The note for maps over 1024 hexes (docs/hlp_spd_1024_warning.md).</summary>
+    public static string LargeMapNote(int width, int height, SpdData spd, SpdLayout layout) => layout == SpdLayout.FullMap
+        ? $"map is {width}x{height} (over 1024): spd written for the full map, box {spd.X0}..{spd.X1} x {spd.Y0}..{spd.Y1}. " +
+          "The game's own startpos build (process_hlp_spd) folds hexes beyond 1023 into CAI_SPARSE_MAP<1024> and leaves the AI " +
+          "blind there, so keep it from regenerating spd_data.esf"
+        : $"map is {width}x{height} (over 1024): spd folded like the game's build (CAI_SPARSE_MAP<1024>), box {spd.X0}..{spd.X1} x " +
+          $"{spd.Y0}..{spd.Y1}; the AI gets 'unknown' distances for every hex beyond 1023 (use the full-map layout to avoid it)";
 
     /// <summary>Road cost (campaign_map_roads: lowest threshold among the campaigns played on this map) and the beach
     /// costs (campaign_variables) from the kit's raw_data\db; CA's defaults when the tables are missing.</summary>

@@ -110,13 +110,13 @@ switch (command)
         Console.WriteLine("Commands: info | trees-roundtrip | find-textures | render [mapX mapY scale width height]");
         Console.WriteLine("          props-to-layers [targetDir|ak] [shiftX shiftZ]");
         Console.WriteLine("          compile-map [--out <dir>]      BOB-less compiled terrain (pack layout)");
-        Console.WriteLine("          build-campaign [--steps a,b] [--out <dir>] [--accept-tilemap code,..] [--fresh-trees] [--river-geometry bob|wide] [--global-mesh bob|native] [--json]   native replacement for BOB's campaign actions (--fresh-trees: compute every tree height, no reference reuse; --river-geometry wide: wider game-valid river water instead of BOB's; --global-mesh native: the earlier game-valid land/sea meshes instead of BOB's)");
+        Console.WriteLine("          build-campaign [--steps a,b] [--out <dir>] [--accept-tilemap code,..] [--fresh-trees] [--river-geometry bob|wide] [--global-mesh bob|native] [--spd full|game] [--json]   native replacement for BOB's campaign actions (--fresh-trees: compute every tree height, no reference reuse; --river-geometry wide: wider game-valid river water instead of BOB's; --global-mesh native: the earlier game-valid land/sea meshes instead of BOB's)");
         Console.WriteLine("          diagnose-campaign [--out <dir>] [--json]              per-step input check");
         Console.WriteLine("          build --project <file.atlas3k> [--segments validate,compile,custom,pack,install] [--steps a,b] [--custom name,..]");
         Console.WriteLine("                [--out <dir>] [--pack-output <file>] [--json]      a project's build (as the GUI's Build window)");
         Console.WriteLine("          new-project <file.atlas3k>                          project with the default build profile (global --map / --ak)");
         Console.WriteLine("          parity <builtDir> <referenceDir> [--mask-junk] [--json]");
-        Console.WriteLine("          hlp-spd [--in <dir: pathfinding.ppd + map_data.esf>] [--out <dir>] [--compare <dir with reference hlp/spd>] [--only hlp|spd] [--legacy-stl]");
+        Console.WriteLine("          hlp-spd [--in <dir: pathfinding.ppd + map_data.esf>] [--out <dir>] [--compare <dir with reference hlp/spd>] [--only hlp|spd] [--legacy-stl] [--spd full|game]   (--spd: maps over 1024 hexes, full map = default, game = CA's 1024 fold)");
         Console.WriteLine("                                         campaign AI pathfinding data (hlp_data.esf / spd_data.esf) without the game");
         Console.WriteLine("          route --from <region key|name|x,y> --to <..> [--via x,y].. [--avoid x,y,r].. [--ppd P] [--hex H] [--slots hex] [--roads-from-hex H2] [--loc tsv] [--png out] [--csv out] [--json]");
         Console.WriteLine("                                         the game's cheapest army route, per-step cost (road / terrain / bridge / beach / slot)");
@@ -155,6 +155,7 @@ static int BuildCampaign(ProjectPaths paths, string[] a)
     a = TakeOption(a, "--accept-tilemap", out var accept);
     a = TakeOption(a, "--river-geometry", out var riverGeometry);
     a = TakeOption(a, "--global-mesh", out var globalMesh);
+    a = TakeOption(a, "--spd", out var spdLayout);
     var freshTrees = TakeFlag(ref a, "--fresh-trees");
     var json = TakeFlag(ref a, "--json");
     var sw = Stopwatch.StartNew();
@@ -164,6 +165,7 @@ static int BuildCampaign(ProjectPaths paths, string[] a)
         ReuseTreeHeights = !freshTrees,
         RiverGeometry = riverGeometry ?? "bob",
         GlobalMeshGeometry = globalMesh ?? "bob",
+        SpdLayout = AiPathfindingCommands.SpdLayoutOption(["--spd", spdLayout ?? "full"]),
     };
     var outcomes = new CampaignBuildPipeline().Run(ctx, steps?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     if (json)
