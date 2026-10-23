@@ -381,6 +381,23 @@ today) is folded the same way: box 10..1023 × 0..741, 79,931 passable hexes (18
   regenerating spd. `build_guandu_sp.sh` uses process_hlp_spd TRUE.
 - It needs its own install and test, and the user's decision.
 
+**Guandu status (22 Oct, late).**
+
+- **Staged, not installed.** The full-map Guandu spd is staged in `research/hlp1024/install_spd_full_guandu`: box
+  10..1284 × 0..741, md5 `43851783…`.
+  - Atlas3K's `--spd game` build matches the live game-built file on 99.995 % of values.
+  - The install dry run on region_test `a7b008e5` passed.
+- **No in-game A/B possible yet.** The Guandu chapter is Cao Cao only by design (PLAN_GUANDU.md: "198, Cao Cao
+  only").
+  - A boxed start, and frontendworker's normal player-route start, both had 1 of 45 factions alive and 79 of 106
+    regions abandoned.
+  - With no AI faction, the AI never queries spd: the probe saw 0 calls.
+  - The test (`research/hlp1024/probe/ncstart_guandu.py`, same A/B as section 6) waits until Guandu has a real AI
+    roster.
+- **Only in Guandu.** The fold matters for AI play only. With no AI there it costs nothing until a roster is added.
+- **The main map is installed.** The main-map full spd went into region_test (`a7b008e5`, spd md5 `baef4b82…`) on
+  22 Oct. Startpos builds are guarded by `research/hlp1024/spd_guard.py` (spworker; mapworker_build.sh).
+
 ## Files
 
 - `research/hlp1024/measure.py`: box, landmarks, out-of-box and folded counts per map (read-only).
