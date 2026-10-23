@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.5 (2026-10-22)
+
+- **Fix: campaign AI blind on maps over 1024 hexes.** `spd_data.esf` (the AI's distance table) is now written for the
+  whole map. The game's own startpos build, and Atlas3K before, folded every hex past 1023 into a 1024×1024 table, and
+  the game then answers "unknown" for any distance that touches those hexes.
+  - On a 1960×1211 map that is 39 % of the map. In an in-game test the AI there fought no battles and took no
+    settlements; with the full-map file it acted like the rest of the map, and memory use did not rise measurably.
+  - Maps up to 1024 hexes are unchanged (still byte-identical to CA's files).
+  - `--spd game` on `hlp-spd` and `build-campaign` keeps the old folded layout.
+  - A startpos build with *process HLP/SPD data* on rebuilds the folded file, so build the startpos with it off, or
+    put the Atlas3K file back afterwards.
+  - Details: `docs/hlp_spd_1024_warning.md`.
+
 ## 0.1.0-alpha.4 (2026-10-11)
 
 - **Fix: blank 3D view on Chinese, Japanese and Korean Windows.** The 3D viewport failed with
