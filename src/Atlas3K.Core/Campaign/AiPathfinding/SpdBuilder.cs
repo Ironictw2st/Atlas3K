@@ -12,10 +12,16 @@ namespace Atlas3K.Core.Campaign.AiPathfinding;
 ///  3. Per landmark a full search outwards (value 2i) and inwards (value 2i+1) over <see cref="CampaignPathGrid"/>.
 ///  4. The values live in the game's CAI_SPARSE_MAP&lt;1024&gt;: coordinates ≥ 1024 alias onto the last 32-hex strip
 ///     (992 + (c &amp; 31)); the later (= costlier) write wins. Output box = the cells written.
+/// On maps over 1024 hexes step 4 leaves the game's AI with "unknown" distances past hex 1023 (the reader,
+/// Three_Kingdoms.exe 0x141d30120, returns 0xFFFFFFFF outside the box), so <see cref="SpdLayout.FullMap"/> skips the fold:
+/// plain full-map searches and a box over every written hex. The loader takes the box from the file (in-game A/B,
+/// docs/hlp_spd_1024_warning.md). On maps up to 1024 hexes both layouts give the same bytes.
 /// </summary>
 public static class SpdBuilder
 {
     public const int SparseMapSize = 1024;
+
+    public static bool ExceedsSparseMap(CampaignPathGrid grid) => grid.Width > SparseMapSize || grid.Height > SparseMapSize;
 
     public static int HexDistance(int x1, int y1, int x2, int y2)
     {
@@ -55,12 +61,14 @@ public static class SpdBuilder
 
     private static int Alias(int c) => c < SparseMapSize ? c : SparseMapSize - 32 + (c & 31);
 
-    public static SpdData Build(CampaignPathGrid grid, uint timestamp, Action<string>? log = null, int maxThreads = 0)
+    public static SpdData Build(CampaignPathGrid grid, uint timestamp, Action<string>? log = null, int maxThreads = 0,
+                                SpdLayout layout = SpdLayout.FullMap)
     {
         var landmarks = Landmarks(grid);
         log?.Invoke($"landmarks {string.Join(" ", landmarks.Select(l => $"({l.X},{l.Y})"))}");
-        var w = Math.Min(grid.Width, SparseMapSize);
-        var h = Math.Min(grid.Height, SparseMapSize);
+        var fold = layout == SpdLayout.GameFold && ExceedsSparseMap(grid);
+        var w = fold ? Math.Min(grid.Width, SparseMapSize) : grid.Width;
+        var h = fold ? Math.Min(grid.Height, SparseMapSize) : grid.Height;
         var values = new uint[w * h * 16];
         Array.Fill(values, SpdData.NoPath);
         var written = new bool[w * h];
@@ -69,7 +77,7 @@ public static class SpdBuilder
         Parallel.For(0, 16, po, k =>
         {
             var lm = landmarks[k / 2];
-            if (grid.Width <= SparseMapSize && grid.Height <= SparseMapSize)
+            if (!fold)
             {
                 var dist = grid.Search(grid.Index(lm.X, lm.Y), (k & 1) == 1);
                 for (var y = 0; y < grid.Height; y++)
@@ -112,4 +120,13 @@ public static class SpdBuilder
         foreach (var (x, y) in landmarks) spd.Landmarks.Add(((ushort)x, (ushort)y));
         return spd;
     }
+}
+
+/// <summary>How spd_data.esf covers a map wider or taller than 1024 hexes.</summary>
+public enum SpdLayout
+{
+    /// <summary>Every hex gets its own values; the box covers the whole map (default).</summary>
+    FullMap,
+    /// <summary>As the game's own startpos build: hexes ≥ 1024 folded into CAI_SPARSE_MAP&lt;1024&gt; (CA parity).</summary>
+    GameFold,
 }

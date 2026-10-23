@@ -83,7 +83,12 @@ In the game, these files come out of a startpos build that takes many minutes.
 4. **Settlement slots.** Slot hexes are the map_data PRIMARY/PORT_SLOT_AREA_BLOCK hexes. Their edges to land, sea or other slot hexes cost 0 in both directions. A slot hex the ppd marks impassable becomes walkable.
 5. **Moves.** A move is allowed only if the type-pair table allows it (FUN_1805fa120 + FUN_1805d3a70). Bridges (ppd bridge lists) link their two banks at cost 500.
 6. **Searches.** Each landmark gets one outward search and one inward search.
-   - On maps over 1024 hexes in either direction, the search copies FUN_18059f480 exactly: a binary heap of (hex, cost) ordered by cost only, with duplicates, and the game's pop and push sift rules.
+   - **Layout on maps over 1024 hexes (22 Oct 2026).** By default Atlas3K now writes the **full map** (`--spd full`):
+     plain searches, and a box over every written hex. The game's own build folds every hex ≥ 1024 (below), and its AI
+     then gets "unknown" distances there; an in-game A/B showed the folded file leaves the east and north of 190E
+     passive. `--spd game` (`SpdLayout.GameFold`) reproduces the game's fold for parity work. Maps up to 1024 hexes give
+     the same bytes either way. See docs/hlp_spd_1024_warning.md.
+   - With `--spd game`, on maps over 1024 hexes in either direction, the search copies FUN_18059f480 exactly: a binary heap of (hex, cost) ordered by cost only, with duplicates, and the game's pop and push sift rules.
    - The visited set is a `CAI_SPARSE_MAP<1024,64,bool>`: a coordinate c ≥ 1024 shares the flag of 960 + (c & 63).
    - Values are stored in a `CAI_SPARSE_MAP<1024,32>`: c ≥ 1024 aliases to 992 + (c & 31), and the last write wins. The output box is the box of written cells.
    - I confirmed both alias rules by loading the DLL in a Python harness and calling its sparse-map functions (`research/hlp_spd/oracle/`).

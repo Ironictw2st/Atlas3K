@@ -26,6 +26,9 @@ public sealed class CampaignBuildContext
     /// under the tile coverage, skirts under every open boundary edge).</summary>
     public string GlobalMeshGeometry { get; init; } = "bob";
 
+    /// <summary>hlp_spd step, maps over 1024 hexes: full-map spd (default) or the game's 1024 fold (CA parity).</summary>
+    public AiPathfinding.SpdLayout SpdLayout { get; init; } = AiPathfinding.SpdLayout.FullMap;
+
     public CampaignBuildContext(ProjectPaths paths, string? targetRoot = null, Action<string>? log = null)
     {
         Paths = paths;
