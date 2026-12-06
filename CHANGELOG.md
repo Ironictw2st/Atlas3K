@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.6 (2026-12-05)
 
 - **Terrain painter sessions** (*File › Save painter session*, Ctrl+S; *Save painter session as…*; *Open painter session…*):
   - Saves the land height, sea height, ground textures (both blend channels), trees, the tree edit log and a pending
@@ -18,6 +18,19 @@
   - A new *Set height to value* tool, with a *Sea level* button for the vanilla 14219.
   - The sea map is half resolution, so sea brushes are coarser.
   - *Export to Assembly Kit* writes the edited sea height.
+- **Campaign tile library** (start page *Tile library*):
+  - View any compiled campaign tile in 3D: ground, props, masks, rivers and links.
+  - In the scene editor, Ctrl+T opens the placed tile under the mouse.
+  - *Copy to kit as new tile…* decompiles a tile into a Terry tile project under a new name.
+  - *Build* compiles it with BOB, or natively without BOB. The native build matches BOB's TerryTile output.
+- **Game look in the 3D viewport** (scene editor *Game look* toggle and time-of-day slider): the map's own campaign
+  lighting, fog, sky and tone mapping, read from its environment groups.
+- **Army routes** (tile map editor *Army route*; CLI `route`, `route-pairs`, `ghost-roads`):
+  - Shows the route the game's pathfinder takes between two hexes, coloured by road, terrain, bridge and beach.
+  - Can preview road edits from a map.hex before a build.
+  - Reports ghost roads: map.hex roads the compiled map drops.
+- Tool windows and the route commands open the map chosen on the start page instead of vanilla.
+- Includes the alpha.5 fix: `spd_data.esf` is written for the whole map on maps over 1024 hexes.
 
 ## 0.1.0-alpha.5 (2026-10-22)
 
