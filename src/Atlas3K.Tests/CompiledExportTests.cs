@@ -74,6 +74,61 @@ public class CompiledExportTests
         Assert.Equal(flat.Header[1], flat.Header[4]);
     }
 
+    private static Raster<ushort> SeaRaster(ushort openSea, ushort max)
+    {
+        // 100 px: 80 open sea, a ramp of land-side values, one pixel at the maximum
+        var data = new ushort[100];
+        for (var i = 0; i < 100; i++) data[i] = i < 80 ? openSea : (ushort)(i * 100);
+        data[0] = 0;
+        data[99] = max;
+        return new Raster<ushort>(10, 10, data);
+    }
+
+    [Fact]
+    public void DetectSeaUnits_TellsDdsFromSourceUnits()
+    {
+        Assert.Equal(CompiledTerrainExporter.SeaUnits.Dds, CompiledTerrainExporter.DetectSeaUnits(SeaRaster(14219, 65535)).Units);
+        Assert.Equal(CompiledTerrainExporter.SeaUnits.Dds, CompiledTerrainExporter.DetectSeaUnits(SeaRaster(14220, 65535)).Units);
+        Assert.Equal(CompiledTerrainExporter.SeaUnits.Source, CompiledTerrainExporter.DetectSeaUnits(SeaRaster(9593, 44217)).Units);
+        Assert.Equal(CompiledTerrainExporter.SeaUnits.Unknown, CompiledTerrainExporter.DetectSeaUnits(SeaRaster(20000, 65535)).Units);
+        // no dominant value (no open sea): unknown
+        var noisy = new Raster<ushort>(100, 100, Enumerable.Range(0, 10000).Select(i => (ushort)(i * 6)).ToArray());
+        Assert.Equal(CompiledTerrainExporter.SeaUnits.Unknown, CompiledTerrainExporter.DetectSeaUnits(noisy).Units);
+    }
+
+    /// <summary>Regression (Dec 2026, river beds and coasts raised on walls): a sea TIF in DDS units (the stock kit's)
+    /// must decode to the same heights as the same sea in source units, i.e. CA's: open sea 9593/65535, not 14219/65535.</summary>
+    [Fact]
+    public void Normalise_SeaInDdsUnits_DecodesLikeSourceUnits()
+    {
+        static double Decode(ushort v, float[] h) => h[1] + v / 65535.0 * (h[4] - h[1]);
+        var dds = SeaRaster(14219, 65535);
+        var (values, header) = CompiledTerrainExporter.Normalise(dds, CompiledTerrainExporter.DdsToSourceScale);
+        Assert.Equal(dds.Data, values.Data);                 // 0..65535: the .dds bytes stay the TIF's
+        Assert.Equal(44217 / 65535f, header[4]);             // CA's header, bit for bit
+        Assert.Equal(0f, header[1]);
+        Assert.Equal(9593 / 65535.0, Decode(values.Data[50], header), 4);
+
+        // the unscaled build (alpha.6 and earlier) put the open sea 1.48x too high
+        var (_, bob) = CompiledTerrainExporter.Normalise(dds);
+        Assert.Equal(14219 / 65535.0, Decode(values.Data[50], bob), 4);
+    }
+
+    /// <summary>CA's shipped sea DDS read as a DDS-unit TIF (what the stock kit holds) builds CA's compressed header.</summary>
+    [Fact]
+    public void Normalise_VanillaSeaDdsAsTif_GivesCaHeader()
+    {
+        if (!File.Exists(Vanilla("lf_sea_height_map.dds"))) return; // data not available on this machine
+        var tif = TerrainDds.ReadL16(Vanilla("lf_sea_height_map.dds"));
+        var units = CompiledTerrainExporter.DetectSeaUnits(tif);
+        Assert.Equal(CompiledTerrainExporter.SeaUnits.Dds, units.Units);
+        Assert.Equal(14219, units.Mode);
+        var (values, header) = CompiledTerrainExporter.Normalise(tif, CompiledTerrainExporter.DdsToSourceScale);
+        var ca = CompressedMap.Decode(File.ReadAllBytes(Vanilla("lf_sea_height_map.compressed_map")));
+        Assert.Equal(ca.Header, header);
+        Assert.Equal(ca.Raster.Data, values.Data);
+    }
+
     [Fact]
     public void TerrainDds_WriteL16_MatchesVanillaHeader()
     {

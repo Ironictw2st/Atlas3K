@@ -50,7 +50,11 @@ public sealed class CompiledTerrainExporter
         var height = TiffMap.ReadGray16(LayerTif("LowFrequencyHeight"));
         written.AddRange(WriteNormalised(height, outDir, "lf_height_map"));
         log?.Invoke("sea height map...");
-        written.AddRange(WriteNormalised(TiffMap.ReadGray16(LayerTif("LowFrequencyHeightSea")), outDir, "lf_sea_height_map"));
+        var seaTif = LayerTif("LowFrequencyHeightSea");
+        var sea = TiffMap.ReadGray16(seaTif);
+        var seaUnits = DetectSeaUnits(sea);
+        notes.Add(SeaUnitsNote(Path.GetFileName(seaTif), seaUnits));
+        written.AddRange(WriteNormalised(sea, outDir, "lf_sea_height_map", seaUnits.Units == SeaUnits.Dds ? DdsToSourceScale : 1.0));
 
         // climate_map.cm is a quarter of the lf grid: the largest climate map, sampled every step-th pixel
         log?.Invoke("climate map...");
@@ -66,8 +70,9 @@ public sealed class CompiledTerrainExporter
         return new Result(targetRoot, written, notes);
     }
 
-    /// <summary>BOB's normalisation of a u16 source to its own min–max range.</summary>
-    public static (Raster<ushort> Values, float[] Header) Normalise(Raster<ushort> source)
+    /// <summary>BOB's normalisation of a u16 source to its own min–max range. <paramref name="scale"/> multiplies the
+    /// header range only (the stored values stay the min–max stretch); 1 = BOB.</summary>
+    public static (Raster<ushort> Values, float[] Header) Normalise(Raster<ushort> source, double scale = 1.0)
     {
         ushort lo = ushort.MaxValue, hi = 0;
         foreach (var v in source.Data) { if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -78,12 +83,65 @@ public sealed class CompiledTerrainExporter
             for (var i = 0; i < source.Data.Length; i++)
                 result.Data[i] = (ushort)(float)((float)(source.Data[i] - lo) / range * 65535f);
         }
-        return (result, [0, lo / 65535f, 0, 0, hi / 65535f, 0]);
+        float[] header = scale == 1.0
+            ? [0, lo / 65535f, 0, 0, hi / 65535f, 0]
+            : [0, (float)(lo * scale / 65535.0), 0, 0, (float)(hi * scale / 65535.0), 0];
+        return (result, header);
     }
 
-    private static IEnumerable<string> WriteNormalised(Raster<ushort> source, string outDir, string name)
+    // ------------------------------------------------------------------ sea height units
+    //
+    // The sea TIF comes in two unit systems, and BOB's min–max normalisation only gives the right heights for one:
+    //  - Source units (what CA's own build read): open sea 9593, range 0–44217. The compressed map header then holds
+    //    44217/65535, so the game decodes open sea to 9593/65535.
+    //  - DDS units (the stock Steam assembly kit's sea TIF, and anything Atlas3K's painter writes, where "sea level" is
+    //    14219): open sea 14219, range up to 65535, i.e. source × 65535/44217. Normalised as is, the header says
+    //    65535/65535 and every decoded sea height comes out 1.48× too high: sea, coast and river-mouth tiles, and the
+    //    sea meshes, sit above the land (river beds and coasts raised on walls; reported Dec 2026).
+    // So a TIF in DDS units gets its header range scaled by 44217/65535: the .dds bytes stay the TIF's own (identical
+    // to vanilla's ±1 for the stock kit) and the header matches CA's (0.6747082).
+
+    public enum SeaUnits { Source, Dds, Unknown }
+
+    /// <summary>Open-sea value of the sea TIF in CA's source units (vanilla 3k_dlc07: 9,186,854 of 10,026,080 px).</summary>
+    public const ushort OpenSeaSource = 9593;
+    /// <summary>Open-sea value in DDS units: vanilla lf_sea_height_map.dds, the stock kit TIF, the painter's sea level.</summary>
+    public const ushort OpenSeaDds = 14219;
+    /// <summary>DDS units → source units: CA's sea source range 0–44217 stretched to 0–65535.</summary>
+    public const double DdsToSourceScale = 44217.0 / 65535.0;
+
+    public sealed record SeaUnitsInfo(SeaUnits Units, ushort Mode, double ModeShare);
+
+    /// <summary>Tells the sea TIF's units from its most common value (the flat open sea): within ±2 of
+    /// <see cref="OpenSeaDds"/> = DDS units, of <see cref="OpenSeaSource"/> = source units, anything else (or no value
+    /// covering 2 % of the map) = unknown, built as BOB would.</summary>
+    public static SeaUnitsInfo DetectSeaUnits(Raster<ushort> sea)
     {
-        var (values, header) = Normalise(source);
+        var counts = new int[65536];
+        foreach (var v in sea.Data) counts[v]++;
+        var mode = 0;
+        for (var v = 1; v < counts.Length; v++) if (counts[v] > counts[mode]) mode = v;
+        var share = sea.Data.Length == 0 ? 0 : (double)counts[mode] / sea.Data.Length;
+        var units = share < 0.02 ? SeaUnits.Unknown
+            : Math.Abs(mode - OpenSeaDds) <= 2 ? SeaUnits.Dds
+            : Math.Abs(mode - OpenSeaSource) <= 2 ? SeaUnits.Source
+            : SeaUnits.Unknown;
+        return new SeaUnitsInfo(units, (ushort)mode, share);
+    }
+
+    private static string SeaUnitsNote(string tif, SeaUnitsInfo info) => info.Units switch
+    {
+        SeaUnits.Dds => $"sea: {tif} is in DDS units (open sea {info.Mode}, {info.ModeShare:P0} of the map, like the stock kit): " +
+                        "header range scaled by 44217/65535 so the sea decodes to CA's heights",
+        SeaUnits.Source => $"sea: {tif} is in source units (open sea {info.Mode}, {info.ModeShare:P0} of the map): built as BOB",
+        _ => $"{Build.BuildRunner.WarningPrefix}sea: {tif} has open sea at {info.Mode} ({info.ModeShare:P0} of the map), neither " +
+             $"{OpenSeaDds} (DDS units) nor {OpenSeaSource} (source units): built as BOB. If coasts or river beds stand " +
+             "above the land in game, the sea TIF is in the wrong units",
+    };
+
+    private static IEnumerable<string> WriteNormalised(Raster<ushort> source, string outDir, string name, double scale = 1.0)
+    {
+        var (values, header) = Normalise(source, scale);
         var cmPath = Path.Combine(outDir, name + ".compressed_map");
         CompressedMap.Write(cmPath, values, header);
         var ddsPath = Path.Combine(outDir, name + ".dds");
