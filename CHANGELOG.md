@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.7 (2026-12-11)
+
+- **Fix: coasts and river beds raised on cliffs after a native build of the vanilla map.**
+  - The stock Assembly Kit's sea height TIF (`lf_sea_heights.tif` / `<map>.sea_height.<id>.tif`) holds the values of
+    the game's `lf_sea_height_map.dds` (open sea 14219). The native build treated them as CA's source values, so every
+    sea height came out 1.48× too high. Sea, coast and river-mouth tiles and the sea meshes stood above the land on
+    streaked walls, and the river water was hidden.
+  - The build now detects the sea TIF's units from the open-sea level (14219 = DDS values, 9593 = CA's source values)
+    and writes the sea height map with CA's height range for both. The build notes say which units were found.
+  - A sea TIF that is neither gets a warning in the build notes and builds as before.
+  - Rebuild the map (the *rasters* step and everything after it) and repack to fix an affected build.
+
 ## 0.1.0-alpha.6 (2026-12-05)
 
 - **Terrain painter sessions** (*File › Save painter session*, Ctrl+S; *Save painter session as…*; *Open painter session…*):
