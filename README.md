@@ -56,6 +56,8 @@ settlement and roads CA's build treated differently from what the map files say.
 against the engine's own search loop, and the start position was ruled out as the cause: the differences come from
 campaign state that exists only while the game runs. The generated files are valid and give equivalent AI routes.
 CLI: `Atlas3K.Cli hlp-spd [--in dir] [--out dir] [--compare dir]`. Details: [`docs/hlp_spd.md`](docs/hlp_spd.md).
+Experimental, more than 511 regions: `hlp-spd --region-bits 10` and `map-data-reencode` write the 10-bit area-key layout that the
+Script Extender's `map-extended` branch reads (`map_region_bits=10`). See [`docs/REGION_LIMIT_HANDOFF.md`](docs/REGION_LIMIT_HANDOFF.md).
 
 ## Install
 
