@@ -8,16 +8,16 @@
 #   startpos RPFM build_starpos (+ hlp/spd) for 3k_main_campaign_map on the test pack
 set -e
 export PYTHONIOENCODING=utf-8 PATH="$PATH:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0"
-HERE=/z/Claude/TerryClone/research/test512; cd $HERE
+HERE="$(cd "$(dirname "$0")" && pwd)"; cd "$HERE"
 MAP=3k_test512_map
-G="/c/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS"; DD="$G/data"
+G="${TK_GAME_DIR:-/c/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS}"; DD="$G/data"
 K="$G/assembly_kit"; AK="$(cygpath -w "$K")"; KW="$(cygpath -w "$K/working_data")"
 WC="$K/working_data/campaign_maps/$MAP"; WT="$K/working_data/terrain/campaigns/$MAP"
 MAPF="$K/raw_data/EmpireDesignData/campaign_maps/$MAP/map.hex"; MAPW="$(cygpath -w "$MAPF")"
 PACK=test512.pack
-EXE='Z:\Claude\TerryClone\output\caime_upscaler\CAIME\bin\CAIME.exe'; CDIR='Z:\Claude\TerryClone\output\caime_upscaler\CAIME\bin'
-L=/z/Claude/TerryClone/output/caime_upscaler/CAIME/bin/tool.log
-CLI=/z/Claude/TerryClone/src/Atlas3K.Cli/bin/Release/net9.0/Atlas3K.Cli.exe
+CDIR="${CAIME_BIN:?set CAIME_BIN to the CAIME bin folder (Windows path)}"; EXE="$CDIR\CAIME.exe"
+L="$(cygpath -u "$CDIR")/tool.log"
+CLI="${ATLAS3K_CLI:?set ATLAS3K_CLI to Atlas3K.Cli.exe}"
 S="$(cygpath -w "$APPDATA")\\FrodoWazEre\\rpfm\\config\\schemas\\schema_3k.ron"
 STAGES="${*:-gen install caime native pack startpos}"
 has() { [[ " $STAGES " == *" $1 "* ]]; }
@@ -37,8 +37,6 @@ caime() {
 }
 
 if powershell.exe -NoProfile -Command "if (Get-Process Three_Kingdoms -ErrorAction SilentlyContinue) { exit 1 }"; then :; else echo "GAME RUNNING - abort"; exit 1; fi
-[ -f /z/Claude/Headless/HOLD ] && { echo "HOLD present (another session) - abort"; exit 1; }
-touch /z/Claude/Headless/HOLD; trap 'rm -f /z/Claude/Headless/HOLD' EXIT
 
 if has gen; then
   echo "=== gen $(date +%T)"
@@ -60,18 +58,18 @@ if has caime; then
   powershell.exe -NoProfile -Command "Start-Process -FilePath '$EXE' -ArgumentList @('validate','--map','\"$MAPW\"','--all') -WorkingDirectory '$CDIR'; Start-Sleep 10; \$last=0; \$st=0; while ((Get-Process CAIME -ErrorAction SilentlyContinue) -and \$st -lt 25) { Start-Sleep 2; \$s=(Get-Item '$(cygpath -w $L)' -ErrorAction SilentlyContinue).Length; if (\$s -eq \$last) { \$st+=2 } else { \$st=0; \$last=\$s } }; Stop-Process -Name CAIME -Force -ErrorAction SilentlyContinue; exit 0"
   cp $L out/caime_validate.log 2>/dev/null || : > out/caime_validate.log   # CAIME writes no log when it has nothing to report
   echo "  validate errors: $(grep -c "^Error" out/caime_validate.log || true)"; grep '^Error' $L | head -10 || true
-  if [ "${VALIDATE_ONLY:-0}" = 1 ]; then caime_kit 'C:\Program Files (x86)\Steam\steamapps\common\Total War THREE KINGDOMS\assembly_kit_190E'; exit 0; fi
+  if [ "${VALIDATE_ONLY:-0}" = 1 ]; then caime_kit "${CAIME_RESTORE_KIT:-$AK}"; exit 0; fi
   mkdir -p "$WC"; touch /tmp/t512_0
   if [ -n "$MAPDATA_SHADOW" ]; then
     # >511 regions: CA's builder from a shadow kit whose DLL copy has the Script Extender 10-bit patch (patch_10bit_v2.txt)
     rm -f "$WC/map_data.esf"
-    powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath 'Z:\Claude\TerryClone\output\caime_upscaler\CAIME\Tools\Release\MapDataBuilder.x64.exe' -ArgumentList @('game=three_kingdoms','akit_path=$MAPDATA_SHADOW','campaign_map=$MAP','process=map_data') -PassThru -Wait; '  shadow map-data exit ' + \$p.ExitCode"
+    powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$CAIME_MAPDATABUILDER' -ArgumentList @('game=three_kingdoms','akit_path=$MAPDATA_SHADOW','campaign_map=$MAP','process=map_data') -PassThru -Wait; '  shadow map-data exit ' + \$p.ExitCode"
     for t in --pathfinding --trade-routes --lookup; do caime $t; done
   else
     for t in --map-data --pathfinding --trade-routes --lookup; do caime $t; done
   fi
-  (cd /z/Claude/TerryClone/output/caime_upscaler && BORDERS_SRC="$MAPW" BORDERS_OUT="$(cygpath -w "$WC")\\" dotnet test CAIME.Tests/CAIME.Tests.csproj --no-build -c Release --filter "FullyQualifiedName~ZzBordersExport" --logger "console;verbosity=detailed" 2>&1 | grep -E "borders exported|Failed") || true
-  caime_kit 'C:\Program Files (x86)\Steam\steamapps\common\Total War THREE KINGDOMS\assembly_kit_190E'
+  (cd "${CAIME_SRC:?set CAIME_SRC for the borders export}" && BORDERS_SRC="$MAPW" BORDERS_OUT="$(cygpath -w "$WC")\\" dotnet test CAIME.Tests/CAIME.Tests.csproj --no-build -c Release --filter "FullyQualifiedName~ZzBordersExport" --logger "console;verbosity=detailed" 2>&1 | grep -E "borders exported|Failed") || true
+  caime_kit "${CAIME_RESTORE_KIT:-$AK}"
   echo "  fresh: $(find "$WC" -type f -newer /tmp/t512_0 | sed "s#$WC/##" | tr '\n' ' ')"
   for f in map_data.esf pathfinding.ppd; do [ "$WC/$f" -nt /tmp/t512_0 ] || { echo "  NOT REGENERATED: $f - abort"; exit 1; }; done
 fi

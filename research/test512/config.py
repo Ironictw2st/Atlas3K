@@ -24,7 +24,7 @@ W, H = 892, 702
 SEA_RING = 40                           # hexes of sea between the map edge and the land block
 FRAME = 2                               # impassable frame (CA's map-data builder needs it)
 
-GAME = Path(r"C:/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS")
+GAME = Path(os.environ.get("TK_GAME_DIR", r"C:/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS"))
 AK = GAME / "assembly_kit"              # vanilla kit (Guandu lives here too); the 190E kit is not touched
 VAN_MAP = "3k_dlc07_main_map"
 VAN_HEX = AK / "raw_data/EmpireDesignData/campaign_maps" / VAN_MAP / "map.hex"
@@ -32,6 +32,9 @@ VAN_PROJECT = AK / "raw_data/terrain/campaigns" / VAN_MAP
 
 HERE = Path(__file__).parent
 OUT = HERE / "out"
+# game files the scripts read but do not ship (extract them from your own install, see README.md)
+VANILLA_MAPFILES = Path(os.environ.get("TEST512_VANILLA_MAPFILES", HERE / "vanilla_mapfiles"))   # holds campaign_maps/3k_dlc07_main_map/
+VICTORY_OBJECTIVES = Path(os.environ.get("TEST512_VICTORY_OBJECTIVES", HERE / "tmpl" / "victory_objectives.txt"))
 
 # map.hex values (indices into vanilla's lists; ground = ground_types + water_types)
 GROUND_PLAINS, GROUND_SEA_COAST, GROUND_SEA_OCEAN = 9, 17, 19

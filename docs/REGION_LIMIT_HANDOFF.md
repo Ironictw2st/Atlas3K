@@ -41,13 +41,14 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 1. **Total War: THREE KINGDOMS** and its **Assembly Kit** (Steam).
 2. **.NET 9 SDK.** Build Atlas3K with `dotnet build Atlas3K.slnx -c Release`; the CLI is `src/Atlas3K.Cli/bin/Release/net9.0/Atlas3K.Cli.exe`.
 3. **CAIME** (Campaign Map Toolkit). It runs CA's map-data, pathfinding, trade-route and lookup builders. Point its Three Kingdoms kit path at your kit. For more than 511 regions, see the next item.
-4. **A shadow Assembly Kit:** a copy of the kit, or a folder that links to it, where `binaries/.../tooldatabuilder.modder.x64.dll` (7,304,704 bytes) is a **copy** with the 29-byte patch from section 5. Never patch the real kit. Run `MapDataBuilder.x64.exe game=three_kingdoms akit_path=<shadow kit> campaign_map=<map> process=map_data` against it.
+4. **A shadow Assembly Kit:** a copy of the kit, or a folder that links to it, where `binaries/tooldatabuilder.modder.x64.dll` (7,304,704 bytes) is a **copy** patched with `python research/test512/patch_builder_10bit.py <copy>`. The script checks the size and every original byte, then changes 29 bytes; the table is in section 5. Never patch the real kit. Run `MapDataBuilder.x64.exe game=three_kingdoms akit_path=<shadow kit> campaign_map=<map> process=map_data` against it.
 5. **The Script Extender**, branch `map-extended`, from https://github.com/Ironictw2st/TK-ScriptExtender:
    - Build it with `cargo build --release`. That gives `script_extender.dll` and `injector.exe`.
    - Put `map_region_bits=10` in `script_extender.cfg` next to the DLL.
    - Inject with `injector.exe <dll> Three_Kingdoms.exe` **before a campaign loads**.
    - For startpos builds, inject **as soon as the process appears**, not at the main menu.
 6. **A pack tool** (RPFM or similar) to put the files into a `.pack`.
+7. **Python 3** with numpy, scipy and Pillow, and Git Bash for the `.sh` scripts. Set the environment variables listed in `research/test512/README.md`: `TK_GAME_DIR`, `RPFM_CLI`, `CAIME_BIN`, `ATLAS3K_CLI` and so on.
 
 **Steps for a 10-bit map, following the test pipeline:**
 1. **Make the map.** You need `map.hex`, the terrain project and the DB rows. The generators for the flat test map are `research/test512/gen_hex.py`, `gen_terrain.py`, `kit_db.py`, `pack_db.py` and `gen_extras.py`.
@@ -87,6 +88,9 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 | `research/test512/build.sh` | stages gen → install → caime → native → pack → startpos (`MAPDATA_SHADOW=`, `REGION_BITS=`) |
 | `research/test512/probe.sh` | finds the largest region count CA's builder accepts (OK / OOM) |
 | `research/test512/pack.sh`, `pack10.sh` | test pack; the 10-bit re-encode of the 511 pack |
+| `research/test512/patch_builder_10bit.py` | patches your own copy of CA's map-data builder DLL for 10-bit keys (checks first) |
+| `research/test512/lib/` | helpers: hex grid maths (`hexgrid`, `tilemap_hex`), `map.hex` read/write/scale (`hexmap`, `rebuild_hex`, `crop_scale_map_hex`, `scale_map_hex`), 16-bit TIFF and DDS writers (`tiff16`, `build_map_extras`), RPFM MCP client (`rpfm_mcp`) |
+| `research/test512/README.md` | environment variables, game files to supply, typical runs |
 | `research/test512/startpos.sh`, `startpos_direct.sh`, `sp_build.py` | startpos through RPFM, or directly without it (the direct route is needed past ~4 min of build time) |
 
 ## 5. Known traps
@@ -121,17 +125,18 @@ It changes masks `0x1ff` → `0x3ff`, `0xfe00` → `0xfc00`, and shifts 9 → 10
 - A different DLL size means a different kit build, so the offsets won't match.
 - At 511 regions the patched builder's output is byte-identical to `map-data-reencode` of the stock output.
 
-## 6. Only on the original PC, and how to replace it
+## 6. What you supply yourself
 
-| Missing piece | Used by | Replacement |
+The scripts and helpers are all in the repo. These aren't, because they're CA's files or third-party tools:
+
+| Not in the repo | Used by | How to get it |
 |---|---|---|
-| `research/guandu/tiff16.py`, `tilemap_hex.py` | `gen_terrain.py` | a 16-bit greyscale TIFF writer (e.g. `tifffile` or Pillow `I;16`); hex → pixel centres from `research/guandu/hexgrid.py` |
-| `research/guandu/build_map_extras.py`, `crop_scale_map_hex.py`, `scale_map_hex.py` | `gen_extras.py` (`save_dds_rgba`) | any RGBA DDS writer (e.g. Pillow, texconv) |
-| `research/guandu/rpfm_mcp.py` | `sp_build.py` | use `startpos_direct.sh`, which needs no RPFM |
-| `research/test512/tmpl/`, `tmpl_bin/` | `pack_db.py` | export the `start_pos_*`, `regions`, `provinces` and related tables for `3k_main_campaign_map` from the game's own data with RPFM, then trim them |
-| `research/guandu/vanilla_mapfiles/…`, `example_newcampaign/db/victory_objectives.txt` | `gen_extras.py`, `pack_db.py` | extract `campaign_maps/3k_dlc07_main_map/*` and the victory-objectives file from the game packs |
-| CAIME checkout (`output/caime_upscaler`) and its borders export | `build.sh` caime stage | a CAIME install; borders can be built by CAIME's GUI |
-| hard-coded paths (`Z:/Claude/...`, `Z:/RPFM`, `Z:/Claude/Headless/HOLD`, the Steam folder) | every script | edit them for your machine |
+| `research/test512/vanilla_mapfiles/campaign_maps/3k_dlc07_main_map/` (or set `TEST512_VANILLA_MAPFILES`) | `gen_extras.py` | extract `campaign_maps/3k_dlc07_main_map/*` from the game's data packs with RPFM |
+| `research/test512/tmpl/victory_objectives.txt` (or set `TEST512_VICTORY_OBJECTIVES`) | `pack_db.py` | extract `db/victory_objectives.txt` from a vanilla campaign pack |
+| `research/test512/tmpl/db/`, `tmpl_bin/db/` | `pack_db.py` | extract the tables listed in `TEMPLATE_TABLES.txt` from your own game data with RPFM (only headers and one template row are used) |
+| CAIME | `build.sh`, `probe.sh` | install the Campaign Map Toolkit; set `CAIME_BIN`, `CAIME_MAPDATABUILDER` and `CAIME_SRC` (`CAIME_SRC` is only for the borders export) |
+| the 10-bit builder DLL | `build.sh` with `MAPDATA_SHADOW` | `patch_builder_10bit.py` on your own copy (section 3, tools item 4) |
+| RPFM (`rpfm_cli`, `rpfm_server`) | `pack.sh`, `pack10.sh`, `startpos.sh` | https://github.com/Frodo45127/rpfm; set `RPFM_CLI` / `RPFM_SERVER` |
 
 ## 7. Next steps, in priority order
 
@@ -150,5 +155,5 @@ It changes masks `0x1ff` → `0x3ff`, `0xfe00` → `0xfc00`, and shifts 9 → 10
    - *Acceptance:* a region with more than 10 areas at a slot of 600 or above can be owned, besieged and traded, and is pathed by the AI.
 5. **Release the SE `map-extended` branch** and document the cfg for players.
    - *Acceptance:* a public SE release, and a player can load the map with only the released DLL and cfg.
-6. **Make test512 run from a clean clone.** Vendor or replace the helpers listed in section 6 and make the paths configurable.
-   - *Acceptance:* `build.sh gen install caime native pack` runs on a fresh machine with only the tools in section 3.
+6. **Run test512 end to end on a fresh machine.** The helpers are in the repo and the paths are environment variables, but this has only been run on the original PC.
+   - *Acceptance:* `build.sh gen install caime native pack` runs with only the tools in section 3 and the files in section 6.

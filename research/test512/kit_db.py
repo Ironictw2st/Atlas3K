@@ -45,7 +45,7 @@ def main():
     landr = [r for r in L if not r["sea"]]
     provinces = list(dict.fromkeys(r["province"] for r in landr))
     idx = str(random.Random(MAP).randrange(10**9, 2**31))
-    bk = Path(r"Z:/Claude/TerryClone/output/backups") / ("ak_db_before_test512_" + time.strftime("%Y%m%d_%H%M%S"))
+    bk = Path(os.environ.get("TEST512_BACKUP_DIR", str(Path(__file__).parent / "backups"))) / ("ak_db_before_test512_" + time.strftime("%Y%m%d_%H%M%S"))
     bk.mkdir(parents=True)
     for t in TABLES: shutil.copy2(DB / f"{t}.xml", bk)
     print("backup:", bk)

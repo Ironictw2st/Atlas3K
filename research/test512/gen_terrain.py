@@ -16,7 +16,7 @@ from PIL import Image
 from scipy import ndimage
 Image.MAX_IMAGE_PIXELS = None
 HERE = Path(__file__).parent
-sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "guandu")]
+sys.path[:0] = [str(HERE), str(HERE / "lib")]
 import hexmap
 from config import *
 from rebuild_hex import unpack

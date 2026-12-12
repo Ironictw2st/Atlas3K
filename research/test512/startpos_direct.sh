@@ -6,9 +6,9 @@
 # Usage: TEST512_PACK=test1k_10bit.pack bash startpos_direct.sh   (romance only: historical crashes the builder)
 set -e
 export PATH="$PATH:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0"
-cd /z/Claude/TerryClone/research/test512
+HERE="$(cd "$(dirname "$0")" && pwd)"; cd "$HERE"
 PK=${TEST512_PACK:-test512.pack}; MAP=3k_test512_map
-G="/c/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS"; DD="$G/data"
+G="${TK_GAME_DIR:-/c/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS}"; DD="$G/data"
 SC="$APPDATA/The Creative Assembly/ThreeKingdoms/scripts"; US="$SC/user.script.txt"
 OUTD=out/sp_direct; rm -rf $OUTD; mkdir -p $OUTD
 mode() { python - "$DD/$PK" "$1" <<'PY'
@@ -42,7 +42,7 @@ echo "game exited after $(( $(date +%s) - START )) s"
 find "$G" "$APPDATA/The Creative Assembly/ThreeKingdoms" -newer /tmp/spd0 -type f \( -name "*.esf" -o -name "*.esf.bak" \) 2>/dev/null | while read -r f; do
   ls -la "$f"; cp -p "$f" "$OUTD/$(echo "${f#$G/}" | tr '/' '_')"; done
 # loose outputs in data\ would override the grand campaign / map for every pack: move them out (RPFM's post does the same)
-BL=/z/Claude/TerryClone/output/backups/test512_direct_loose_$(date +%Y%m%d_%H%M%S)
+BL="$HERE/backups/test512_direct_loose_$(date +%Y%m%d_%H%M%S)
 for d in "$DD/campaigns/3k_main_campaign_map" "$DD/campaign_maps/$MAP" "$DD/3k_main_campaign_map"; do
   [ -d "$d" ] && { mkdir -p "$BL"; mv "$d" "$BL/$(basename "$(dirname "$d")")_$(basename "$d")"; echo "  moved loose $d -> $BL"; }
 done

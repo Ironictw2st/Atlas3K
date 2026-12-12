@@ -1,10 +1,10 @@
 """RPFM MCP startpos build for the test pack (main190's sp_build_native.py with this pack): open | build | post."""
-import json, sys
-sys.path.insert(0, r"Z:/Claude/TerryClone/research/guandu")
+import json, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import rpfm_mcp as R
 
 import os
-K = r"C:\Program Files (x86)\Steam\steamapps\common\Total War THREE KINGDOMS\data" + "\\" + os.environ.get("TEST512_PACK", "test512.pack")
+K = os.path.join(os.environ.get("TK_GAME_DIR", r"C:\Program Files (x86)\Steam\steamapps\common\Total War THREE KINGDOMS"), "data") + "\\" + os.environ.get("TEST512_PACK", "test512.pack")
 sid = R.session()
 
 

@@ -68,22 +68,6 @@ The same method is being tried on ATTILA's 255-region cap. Its `HEX_MAP_DATA` ke
 
 The game half is the Script Extender branch **`map-extended`** (public). Set `map_region_bits = 10` in its cfg. Without it, the game reads every area key as 9-bit, so a 10-bit map won't load correctly.
 
-## Running research/test512 from this repo: missing pieces
+## Running research/test512
 
-The Atlas3K side (`map-data-reencode`, `hlp-spd --region-bits 10`) is complete in the repo. The `research/test512` scripts are research records, and they won't run from a fresh clone as they stand:
-
-- **Helpers that aren't in the repo.** The scripts put `research/guandu` on the Python path and import these modules, which stayed local:
-  - `tiff16` and `tilemap_hex`, imported by `gen_terrain`;
-  - `build_map_extras`, imported by `gen_extras`, which also needs `crop_scale_map_hex` and `scale_map_hex`;
-  - `rpfm_mcp`, imported by `sp_build`.
-  
-  `hexgrid`, `rebuild_hex` and `research/hexmap.py` *are* tracked. `main190/border_strip.py` is named in the commit message, but no script in this folder imports it.
-- **Data that isn't in the repo:**
-  - `tmpl/` and `tmpl_bin/`, the DB templates extracted from a 190E test pack;
-  - `research/guandu/vanilla_mapfiles/`;
-  - `research/guandu/example_newcampaign/db/victory_objectives.txt`.
-- **Tools that aren't in the repo:**
-  - the CAIME checkout (`output/caime_upscaler`), which provides the MapDataBuilder and the borders export;
-  - the 29-byte DLL patch (`patch_10bit_v2.txt`) for the shadow-kit map-data builder, which lives with the SE work;
-  - `rpfm_cli`.
-- **Hard-coded paths.** The scripts use the original machine's paths (`Z:/Claude/TerryClone`, `Z:/RPFM`, `Z:/Claude/Headless`, the Steam install folder). Edit them before use.
+The scripts, their helpers (`research/test512/lib/`) and a patcher for your own copy of CA's builder DLL (`patch_builder_10bit.py`) are in the repo. Paths come from environment variables, listed in `research/test512/README.md`. CA's files and third-party tools aren't included; [REGION_LIMIT_HANDOFF.md](REGION_LIMIT_HANDOFF.md) section 6 says how to get each one.

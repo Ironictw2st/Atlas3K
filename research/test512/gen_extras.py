@@ -14,13 +14,13 @@ from pathlib import Path
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
 HERE = Path(__file__).parent
-sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "guandu")]
+sys.path[:0] = [str(HERE), str(HERE / "lib")]
 import hexmap
 from config import *
 from rebuild_hex import unpack
 from build_map_extras import save_dds_rgba
 
-VAN = HERE.parent / "guandu" / "vanilla_mapfiles" / "campaign_maps" / VAN_MAP
+VAN = VANILLA_MAPFILES / "campaign_maps" / VAN_MAP
 WORK = AK / "working_data" / "campaign_maps" / MAP
 DST = OUT / "stage" / "campaign_maps" / MAP
 

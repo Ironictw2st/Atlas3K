@@ -1,17 +1,17 @@
 #!/bin/bash
 # Build data/${TEST512_PACK:-test512.pack} from scratch: db + loc TSVs (out/pack, converted with the schema), campaign_maps/<map>
-# (gen_extras.py stage) and terrain/campaigns/<map> (kit working_data). Old pack backed up to F: first.
+# (gen_extras.py stage) and terrain/campaigns/<map> (kit working_data). An existing pack is backed up first.
 set -e
 export PYTHONIOENCODING=utf-8
-HERE=/z/Claude/TerryClone/research/test512; cd $HERE
+HERE="$(cd "$(dirname "$0")" && pwd)"; cd "$HERE"
 MAP=3k_test512_map
-G="/c/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS"; DD="$G/data"
+G="${TK_GAME_DIR:-/c/Program Files (x86)/Steam/steamapps/common/Total War THREE KINGDOMS}"; DD="$G/data"
 WT="$G/assembly_kit/working_data/terrain/campaigns/$MAP"
 S="$(cygpath -w "$APPDATA")\\FrodoWazEre\\rpfm\\config\\schemas\\schema_3k.ron"
-RPFM=/z/RPFM/rpfm_cli.exe; PK="$DD/${TEST512_PACK:-test512.pack}"; TMP="$DD/${TEST512_PACK:-test512.pack}.building"; P="$(cygpath -w "$TMP")"
+RPFM="${RPFM_CLI:-rpfm_cli.exe}"; PK="$DD/${TEST512_PACK:-test512.pack}"; TMP="$DD/${TEST512_PACK:-test512.pack}.building"; P="$(cygpath -w "$TMP")"
 
 python gen_extras.py
-[ -f "$PK" ] && { B=/f/TerryClone_pack_backups/test512_$(date +%Y%m%d_%H%M%S); mkdir -p "$B"; cp -p "$PK" "$B/"; echo "  backup $B"; }
+[ -f "$PK" ] && { B="$HERE/backups/test512_$(date +%Y%m%d_%H%M%S)"; mkdir -p "$B"; cp -p "$PK" "$B/"; echo "  backup $B"; }
 rm -f "$TMP"; $RPFM --game three_kingdoms pack create -p "$P" >/dev/null 2>&1
 n=0; bad=0
 while IFS= read -r -d '' f; do

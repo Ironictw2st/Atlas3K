@@ -12,7 +12,7 @@ import json, math, random, struct, sys, time, zlib
 import numpy as np
 from pathlib import Path
 HERE = Path(__file__).parent
-sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "guandu")]
+sys.path[:0] = [str(HERE), str(HERE / "lib")]
 import hexmap
 from config import *
 from rebuild_hex import pack

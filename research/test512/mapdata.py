@@ -14,7 +14,7 @@ from collections import deque
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).parent
-sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "guandu")]
+sys.path[:0] = [str(HERE), str(HERE / "lib")]
 import hexmap
 from esf import Esf, Rec, Val, Arr
 from rebuild_hex import unpack

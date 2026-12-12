@@ -12,7 +12,7 @@ overridden as data_3k_main_campaign_map so no vanilla grand-campaign row survive
   factions               Cao Cao only (playable)
   regions/settlements/slot templates/religions/population   every land region; Cao Cao owns province 0
   characters             Cao Cao, on the map next to his capital; technologies: his
-  world power tokens     emperor, no holder (as the user's dlc08 new-campaign pack)
+  world power tokens     emperor, no holder (as in a dlc08 new-campaign pack)
   everything else        empty (TSV header only, or a zero-row binary for the tables without an RPFM schema)
 Templates: tmpl/ (TSVs) and tmpl_bin/ (binaries) extracted from !!190_expanded_region_test_main190_native.pack.
 """
@@ -145,8 +145,8 @@ def main():
     for f in sorted(TB.glob(f"start_pos_*_tables/{SP}")):
         empty_binary(f, P / "db" / f.parent.name / SP); empty += 1
     n["empty start_pos tables"] = empty
-    # the startpos builder requires it; generic (no faction / region keys): the user's dlc08 pack copy, as Guandu
-    shutil.copy2(HERE.parent / "guandu" / "example_newcampaign" / "db" / "victory_objectives.txt", P / "db" / "victory_objectives.txt")
+    # the startpos builder requires it; generic (no faction / region keys): a copy from a vanilla campaign pack (README.md)
+    shutil.copy2(VICTORY_OBJECTIVES, P / "db" / "victory_objectives.txt")
 
     # ---- loc ----
     n["regions.loc"] = write_loc(f"{PREFIX}_regions", [x for r in regions for x in (
