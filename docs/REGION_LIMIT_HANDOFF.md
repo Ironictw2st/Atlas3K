@@ -17,8 +17,8 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 - **How they were tested.** Each test pack repoints the vanilla grand campaign (`3k_main_campaign_map`) at a generated flat map called `3k_test512_map`. It uses vanilla's 892×702 hex grid and world size. Cao Cao (the player) has one province and 8 AI factions have one each. The game was run with the Script Extender (SE) `map-extended` build injected, and turns were ended with the AI playing.
 - **Atlas3K pieces in this repo:**
   - `Atlas3K.Cli map-data-reencode`;
-  - `Atlas3K.Cli hlp-spd --region-bits 10`;
-  - `MapDataRegions.RegionBits` (default 9);
+  - `Atlas3K.Cli hlp-spd` and the build step `hlp_spd`, which find the layout from `map_data.esf`;
+  - `MapDataRegions.RegionBits`: read from the file (each area records its hex count, and only the right layout gives those counts back);
   - `EsfTree` arrays keep their file offset.
 - **Default behaviour is unchanged.** With the default of 9 bits, hlp/spd and the native campaign build are byte-identical to master's; the only exception is the ESF timestamp.
 
@@ -28,7 +28,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
   - **map_data:** the patched CA builder (section 5) or `research/test512/mapdata.py`. That native writer matches CA's values except for list order and one float, and has only been used on the flat maps.
   - **startpos:** built with the SE injected (section 3). A startpos built under an older SE or DLL must be rebuilt.
   - **Region and province DB:** `regions`, `provinces`, the `start_pos_*` tables, and the region slots in the kit DB. `kit_db.py` and `pack_db.py` show the shape for the test map only.
-  - **spd / hlp:** hlp holds area keys, so rebuild it with `--region-bits 10`. spd holds none.
+  - **spd / hlp:** hlp holds area keys, so rebuild it from the 10-bit `map_data.esf` (the layout is found by itself). spd holds none.
   - **AI caches:** the SE gives the region-pair caches a 1024 stride. They have only been tested on flat maps with few factions.
   - **Multiplayer:** not tested. `map_region_bits` is part of the SE's multiplayer version lock, so both players need the same value.
 - **More than one area per region past slot 511** has only been tested through the 6 enclave regions on test1k.
@@ -55,7 +55,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 2. **map_data.** Up to 511 regions, CAIME `--map-data` works, followed by `Atlas3K.Cli map-data-reencode <in map_data.esf> <out> --bits 10`. For more than 511 regions, use the shadow-kit builder (step 4 of the tools list), which writes 10-bit directly.
 3. **Pathfinding, trade routes and lookup:** CAIME (`--pathfinding --trade-routes --lookup`).
 4. **Terrain:** `Atlas3K.Cli build-campaign --ak <kit> --map <map> --out <kit>/working_data`.
-5. **hlp and spd:** `Atlas3K.Cli --ak <kit> --map <map> hlp-spd --in <map dir> --out <map dir> --region-bits 10`.
+5. **hlp and spd:** `Atlas3K.Cli --ak <kit> --map <map> hlp-spd --in <map dir> --out <map dir>`. The `hlp_spd` step of `build-campaign` does the same. `--region-bits 10` only makes the command stop if the file is in the other layout.
 6. **Pack** `campaign_maps/<map>/…`, `terrain/campaigns/<map>/…`, the db tables and the text.
 7. **startpos** (see `research/test512/startpos_direct.sh`):
    - Write `user.script.txt` in `%APPDATA%/The Creative Assembly/ThreeKingdoms/scripts`:
@@ -72,8 +72,10 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 
 | File | What it does |
 |---|---|
-| `src/Atlas3K.Cli/AiPathfindingCommands.cs` | `hlp-spd` (`--region-bits`) and `map-data-reencode` (`--bits`, `--list`, `--dump`) |
-| `src/Atlas3K.Core/Campaign/AiPathfinding/MapDataRegions.cs` | reads map_data; `RegionBits` sets how area keys split |
+| `src/Atlas3K.Cli/AiPathfindingCommands.cs` | `hlp-spd` and `map-data-reencode` (`<file>` alone shows the layout; `--bits`, `--list`, `--dump`) |
+| `src/Atlas3K.Core/Campaign/AiPathfinding/MapDataRegions.cs` | reads map_data, finds the layout (`RegionBits`) and reports a file that cannot work (`Problem`) |
+| `src/Atlas3K.Core/Campaign/AiPathfinding/MapDataLayout.cs` | converts a map_data between the 9- and 10-bit layouts |
+| `src/Atlas3K.Tests/RegionLayoutTests.cs` | detection, conversion there and back, hlp of both layouts; `ATLAS3K_TEST1K_MAPDATA` = a map_data past 511 regions |
 | `src/Atlas3K.Core/Campaign/AiPathfinding/HlpBuilder.cs` | hlp area ids use `RegionBits` |
 | `src/Atlas3K.Formats/Esf/EsfTree.cs` | ESF reader; arrays keep their file offset for same-size in-place patches |
 | `src/Atlas3K.Core/Campaign/Rivers/RiversStep.cs` | a map with no rivers is valid (the flat test maps have none) |
@@ -85,7 +87,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 | `research/test512/esf.py` | CAAB ESF reader/writer in Python, including compressed startpos |
 | `research/test512/mapdata.py` | native map_data writer, the fallback for CA's builder |
 | `research/test512/compare_mapdata.py` | compares two map_data files |
-| `research/test512/build.sh` | stages gen → install → caime → native → pack → startpos (`MAPDATA_SHADOW=`, `REGION_BITS=`) |
+| `research/test512/build.sh` | stages gen → install → caime → native → pack → startpos (`MAPDATA_SHADOW=`) |
 | `research/test512/probe.sh` | finds the largest region count CA's builder accepts (OK / OOM) |
 | `research/test512/pack.sh`, `pack10.sh` | test pack; the 10-bit re-encode of the 511 pack |
 | `research/test512/patch_builder_10bit.py` | patches your own copy of CA's map-data builder DLL for 10-bit keys (checks first) |
@@ -102,7 +104,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
   - The fix is in the SE (commit "map regions: drop the BDI guard").
   - A startpos built with an older SE must be rebuilt.
 - **The 0x4f arrays.** `REGIONS_DATA`'s type-0x4f arrays look like area keys (513, 514, …), but they are string-table indices (climate, ground type, attrition, AOI names). Never re-encode them; doing so crashes the load. `map-data-reencode` patches only the `MASKED_REGIONS_DATA` run values and the `REGION_AREA_DATA` link arrays.
-- **Key limits.** At 10 bits an area is 0..62 (63 = none), and `0xFFFF` = no area. A region with more than 63 areas can't be stored.
+- **Key limits.** At 10 bits an area is 0..62 (63 = none), and `0xFFFF` = no area. A region with more than 63 areas can't be stored. **Real maps hit this:** the 190E map's non-playable region has 86 separate pieces (vanilla dlc07's largest has 22), so it has to be split in two regions first. `map-data-reencode` refuses such a map and names the region.
 - **Startpos build in one process.** `process_campaign_ai_map_data` in the same process as the startpos step crashes in the trade init, even on 9-bit. Run them separately.
 - **RPFM's build call** gives up after ~4 min and loses the result. Launch the game directly for big maps.
 - **The kit's working_data** may hold another build of the same map name. Use a separate working-data folder, or a pack-only run without `add_working_directory`.

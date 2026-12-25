@@ -14,14 +14,54 @@ public sealed class MapDataRegions
     /// <summary>REGION_AREA_INDEX per hex (region | area &lt;&lt; RegionBits), row-major; from MASKED_REGIONS_DATA's run-length array.</summary>
     public ushort[] AreaMap { get; private init; } = [];
 
-    /// <summary>Region bits of an area index: 9 in CA's 3K map_data (511 regions at most); 10 for the extended-region
-    /// test layout (region | area &lt;&lt; 10, see map-data-reencode) a patched game reads.</summary>
-    public static int RegionBits { get; set; } = 9;
+    /// <summary>Most regions a layout can address: 9 bits (CA's, and what the game reads) or 10 bits (the game with the
+    /// Script Extender's <c>map_region_bits=10</c>). The last slot is unusable: with the last area it would be 0xFFFF, "no area".</summary>
+    public const int StockBits = 9, ExtendedBits = 10;
+    public static int MaxRegions(int bits) => (1 << bits) - 1;
+
+    /// <summary>Region bits of this file's area indices, found from the file itself (see <see cref="DetectBits"/>).</summary>
+    public int RegionBits { get; private set; } = StockBits;
+    /// <summary>Hexes whose area index names a region or an area that does not exist (0 in a sound file).</summary>
+    public int BadHexes { get; private set; }
     /// <summary>World rectangle of the campaign map (THEATRES_AND_REGIONS_FOR_UI / CAMPAIGN_THEATRE: min, max).</summary>
     public (float X, float Y) WorldMin { get; private init; }
     public (float X, float Y) WorldMax { get; private init; }
 
     public Area AreaOf(int areaIndex) => Regions[areaIndex & ((1 << RegionBits) - 1)].Areas[areaIndex >> RegionBits];
+
+    /// <summary>
+    /// The layout is not written in the file, so both are tried: every area records its own hex count, and only the right
+    /// layout gives the counts back. Without a difference (no region has a second area) both read the same; that is 9 bits.
+    /// </summary>
+    private void DetectBits()
+    {
+        var count = new int[0x10000];
+        foreach (var v in AreaMap) count[v]++;
+        (int Bits, int Bad, int Off) best = (0, int.MaxValue, int.MaxValue);
+        foreach (var bits in new[] { StockBits, ExtendedBits })
+        {
+            int bad = 0, off = 0;
+            for (var v = 0; v < 0xFFFF; v++)
+            {
+                if (count[v] == 0) continue;
+                int region = v & ((1 << bits) - 1), area = v >> bits;
+                if (region >= Regions.Count || area >= Regions[region].Areas.Count) bad += count[v];
+                else if (Regions[region].Areas[area].HexCount != count[v]) off += count[v];
+            }
+            if (bad < best.Bad || bad == best.Bad && off < best.Off) best = (bits, bad, off);
+        }
+        (RegionBits, BadHexes) = (best.Bits, best.Bad);
+    }
+
+    /// <summary>Why the AI data cannot be built from this file, or null.</summary>
+    public string? Problem =>
+        Regions.Count > MaxRegions(RegionBits)
+            ? $"map_data.esf has {Regions.Count} regions, but its area numbers only have room for {MaxRegions(RegionBits)} ({RegionBits} bits)"
+            : BadHexes > 0 ? $"map_data.esf: {BadHexes} hexes point to a region or area that does not exist" : null;
+
+    /// <summary>What a map in the 10-bit layout needs to run, or null for a normal map.</summary>
+    public string? ExtendedNote => RegionBits == StockBits ? null
+        : $"{Regions.Count} regions in the 10-bit layout: the game needs the Script Extender with map_region_bits=10 to load this map";
 
     public sealed class Region
     {
@@ -121,6 +161,7 @@ public sealed class MapDataRegions
             }
             result.Regions.Add(region);
         }
+        result.DetectBits();
         return result;
     }
 }

@@ -24,7 +24,7 @@ public sealed class RiversStep : ICampaignBuildStep
         var missing = new List<string>();
         // only the wide geometry samples the terrain (terrain_relative splines) and sizes the world uv from the lf map
         if (Wide(ctx) && !File.Exists(ctx.OutFile("lf_height_map.compressed_map"))) missing.Add("missing lf_height_map.compressed_map (run step 'rasters')");
-        // a map without rivers is valid: the step then writes nothing (see Run)
+        // a map without rivers is valid: the step then writes no river and says so (see Run)
         if (!Directory.Exists(ctx.Paths.AkTerrainDir)) missing.Add($"missing {ctx.Paths.AkTerrainDir}");
         return missing;
     }
@@ -49,6 +49,7 @@ public sealed class RiversStep : ICampaignBuildStep
         }
 
         var rivers = RiverLayers(ctx).SelectMany(RiverBuilder.ReadLayer).OrderBy(r => r.Number).ToList();
+        if (rivers.Count == 0) notes.Add("no river splines in this map's layers: no rivers built (check the river layers if the map should have some)");
         // BOB's river_N numbering (by region, RiverNumbering.Bob) whenever the region lookup is available, as global_props
         var why = "";
         if (!RiverNumbersByName && Props.HexRegionLookup.ForMap(ctx.Paths, out why) is { } lookup)

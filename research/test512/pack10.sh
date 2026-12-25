@@ -2,7 +2,7 @@
 # data/test511_10bit.pack: test512.pack (same 511 regions, factions, startpos) with the area indices re-encoded as
 # region | area << 10 for a game patched to read 10 region bits (Script Extender cfg map_region_bits = 10):
 #   map_data.esf  Atlas3K map-data-reencode (MASKED_REGIONS_DATA runs + REGION_AREA_DATA links; NOT the 0x4f string-index arrays)
-#   hlp_data.esf  Atlas3K hlp-spd --region-bits 10 (hlp keys are area indices; spd holds none, so it is kept)
+#   hlp_data.esf  Atlas3K hlp-spd (hlp keys are area indices; spd holds none, so it is kept)
 # The startpos comes from the 9-bit build (the unpatched builder cannot read 10-bit map_data). Never enable both packs.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; cd "$HERE"

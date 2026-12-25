@@ -79,9 +79,7 @@ if has native; then
   mkdir -p "$WT/global_map"; cp "$K/working_data/terrain/campaigns/3k_dlc07_main_map/global_map/texture_arrays.xml" "$WT/global_map/"   # global_map step input
   "$CLI" build-campaign --ak "$AK" --map $MAP --out "$KW" ${NATIVE_STEPS:+--steps $NATIVE_STEPS} > out/native_build.log 2>&1 || { grep -v "^\[" out/native_build.log | tail -40; exit 1; }
   grep -v "^\[" out/native_build.log | tail -30
-  if [ -n "$REGION_BITS" ]; then   # hlp keys are area indices: rebuild hlp/spd with the map's region bits
-    "$CLI" --ak "$AK" --map $MAP hlp-spd --in "$(cygpath -w "$WC")" --out "$(cygpath -w "$WC")" --region-bits $REGION_BITS | tail -2
-  fi
+  "$CLI" map-data-reencode "$(cygpath -w "$WC/map_data.esf")"   # prints the region layout; the hlp_spd step above found it by itself
 fi
 
 if has pack; then

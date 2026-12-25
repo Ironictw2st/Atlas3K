@@ -79,7 +79,7 @@ public static class HlpBuilder
             {
                 var a = R.Areas[i];
                 if (a.Type is not (0 or 3 or 4)) continue;
-                var aid = r | i << MapDataRegions.RegionBits;
+                var aid = r | i << regions.RegionBits;
                 var centre = a.Centre;
                 if (R.Settlement is { } s && regions.AreaMap[s.Y * W + s.X] == aid) centre = s;
                 var e = new Entry { Region = r, Aid = aid, Centre = centre.Y * W + centre.X, Type = a.Type, A = (uint)a.Id };
@@ -335,7 +335,7 @@ public static class HlpBuilder
                     {
                         remaining.Remove(h);
                         return remaining.Count == 0 ? AiSearch.Visit.Stop : AiSearch.Visit.Continue;
-                    }, blocked: BlockedExcept(blocked, others), regionOf: regions.AreaMap, region: e.Aid, regionMask: 0xFFFF);
+                    }, blocked: BlockedExcept(blocked, others), areaOf: regions.AreaMap, area: e.Aid);
                 for (var j = 0; j < n; j++)
                     if (j != i) e.Matrix.Add(byIdx[i].P == byIdx[j].P ? 0 : search.Cost(byIdx[j].P));
             }

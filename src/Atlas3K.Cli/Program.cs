@@ -117,6 +117,7 @@ switch (command)
         Console.WriteLine("          new-project <file.atlas3k>                          project with the default build profile (global --map / --ak)");
         Console.WriteLine("          parity <builtDir> <referenceDir> [--mask-junk] [--json]");
         Console.WriteLine("          hlp-spd [--in <dir: pathfinding.ppd + map_data.esf>] [--out <dir>] [--compare <dir with reference hlp/spd>] [--only hlp|spd] [--legacy-stl] [--spd full|game]   (--spd: maps over 1024 hexes, full map = default, game = CA's 1024 fold)");
+        Console.WriteLine("          map-data-reencode <map_data.esf> [<out>] [--bits 10|9]   (shows the region layout; converts between 511 regions and the 1023-region layout for the Script Extender)");
         Console.WriteLine("                                         campaign AI pathfinding data (hlp_data.esf / spd_data.esf) without the game");
         Console.WriteLine("          route --from <region key|name|x,y> --to <..> [--via x,y].. [--avoid x,y,r].. [--ppd P] [--hex H] [--slots hex] [--roads-from-hex H2] [--loc tsv] [--png out] [--csv out] [--json]");
         Console.WriteLine("                                         the game's cheapest army route, per-step cost (road / terrain / bridge / beach / slot)");

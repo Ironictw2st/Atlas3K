@@ -32,7 +32,6 @@ static class AiPathfindingCommands
     public static int Run(ProjectPaths paths, string command, string[] a)
     {
         if (command == "map-data-reencode") return Reencode(a);
-        MapDataRegions.RegionBits = int.Parse(Option(a, "--region-bits") ?? "9");     // 10 = the extended-region test layout
         var inDir = Option(a, "--in") ?? paths.AkWorkingCampaignMapDir;
         var outDir = Option(a, "--out");
         var compare = Option(a, "--compare");
@@ -41,6 +40,14 @@ static class AiPathfindingCommands
         var sw = Stopwatch.StartNew();
         var ppd = PathfindingPpd.Read(Path.Combine(inDir, "pathfinding.ppd"));
         var regions = MapDataRegions.Read(Path.Combine(inDir, "map_data.esf"));
+        if (regions.Problem is { } problem) { Console.Error.WriteLine(problem); return 1; }
+        // the layout comes from the file; the option only says what the caller expects
+        if (Option(a, "--region-bits") is { } want && int.Parse(want) != regions.RegionBits)
+        {
+            Console.Error.WriteLine($"map_data.esf is in the {regions.RegionBits}-bit layout, not {want} (map-data-reencode converts it)");
+            return 1;
+        }
+        if (regions.ExtendedNote is { } extended) Console.WriteLine(extended);
         var settings = AiPathfindingStep.DbSettings(paths);
         Console.WriteLine($"read {ppd.Width}x{ppd.Height}, {regions.Regions.Count} regions in {sw.Elapsed.TotalSeconds:F2} s; road {settings.RoadCost} beach {settings.LandToSeaCost}/{settings.SeaToLandCost}");
         var ts = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -101,82 +108,59 @@ static class AiPathfindingCommands
     }
 
     /// <summary>
-    /// map-data-reencode &lt;in map_data.esf&gt; &lt;out&gt; [--bits 10] [--list]: rewrites every area index of a CA map_data.esf
-    /// (u16 region | area &lt;&lt; 9) as region | area &lt;&lt; bits, in place (same size, so the ESF layout is unchanged):
-    /// the area values of MASKED_REGIONS_DATA's run-length array (value, count pairs; counts kept) and both link arrays of
-    /// every REGION_AREA_DATA. --list prints every u16 array with its record path instead (to check nothing else holds
-    /// area indices). For the extended-region test map (a game patched to read 10 region bits; 2026-10-10).
+    /// map-data-reencode &lt;map_data.esf&gt;: which layout the file is in. With &lt;out&gt; [--bits 10|9]: writes it in the
+    /// other layout (<see cref="MapDataLayout"/>). --list prints every array with its record path, --dump &lt;dir&gt; writes
+    /// them raw (research: does anything else hold area indices?).
     /// </summary>
     static int Reencode(string[] a)
     {
-        var files = a.Where(x => !x.StartsWith("--") && x != Option(a, "--bits")).ToList();
-        var bits = int.Parse(Option(a, "--bits") ?? "10");
+        var files = a.Where((x, i) => !x.StartsWith("--") && (i == 0 || a[i - 1] is not ("--bits" or "--dump"))).ToList();
+        if (files.Count == 0) { Console.Error.WriteLine("map-data-reencode <map_data.esf> [<out>] [--bits 10|9]"); return 2; }
         var bytes = File.ReadAllBytes(files[0]);
+        if (a.Contains("--list") || a.Contains("--dump")) return ListArrays(bytes, Option(a, "--dump"));
+        try
+        {
+            if (files.Count == 1)
+            {
+                var m = MapDataRegions.Read(EsfTree.Read(bytes));
+                Console.WriteLine($"{m.Regions.Count} regions, {m.RegionBits}-bit layout (room for {MapDataRegions.MaxRegions(m.RegionBits)}), " +
+                                  $"most separate pieces in one region: {m.Regions.Max(r => r.Areas.Count)}");
+                if (m.ExtendedNote is { } note) Console.WriteLine(note);
+                if (m.Problem is { } problem) { Console.Error.WriteLine(problem); return 1; }
+                return 0;
+            }
+            var r = MapDataLayout.Convert(bytes, int.Parse(Option(a, "--bits") ?? "10"));
+            File.WriteAllBytes(files[1], r.Bytes);
+            Console.WriteLine($"{r.Regions} regions, {r.FromBits} -> {r.ToBits} bits: {r.Values:N0} area numbers ({r.Changed:N0} changed), " +
+                              $"{r.LinkArrays} link arrays -> {files[1]}");
+            Console.WriteLine("hlp_data.esf holds area numbers too: rebuild it from this file (hlp-spd), and never mix files of both layouts");
+            return 0;
+        }
+        catch (InvalidDataException e) { Console.Error.WriteLine(e.Message); return 1; }
+    }
+
+    static int ListArrays(byte[] bytes, string? dumpDir)
+    {
         var tree = EsfTree.Read(bytes);
         var arrays = new List<(string Path, EsfArray Array)>();
         void Walk(EsfRecord r, string path)
         {
-            foreach (var g in r.Groups)
-            foreach (var c in g)
+            foreach (var c in r.Groups.SelectMany(g => g))
                 if (c is EsfRecord sub) Walk(sub, path + "/" + sub.Name);
                 else if (c is EsfArray arr) arrays.Add((path, arr));
         }
         Walk(tree.Root, tree.Root.Name);
-        if (Option(a, "--dump") is { } dumpDir)        // research: every array raw, <n>_<path>_<type>.bin
+        if (dumpDir is not null)
         {
             Directory.CreateDirectory(dumpDir);
             for (var i = 0; i < arrays.Count; i++)
                 File.WriteAllBytes(Path.Combine(dumpDir, $"{i:D5}_{arrays[i].Path.Replace('/', '.')}_{arrays[i].Array.Type:x2}.bin"), arrays[i].Array.Data);
             return 0;
         }
-        if (a.Contains("--list"))
-        {
-            foreach (var grp in arrays.GroupBy(x => (x.Path, x.Array.Type)))
-                Console.WriteLine($"{grp.Key.Path}  type 0x{grp.Key.Type:x2}  {grp.Count()} arrays, {grp.Sum(x => x.Array.Data.Length):N0} bytes; first: " +
-                                  string.Join(" ", grp.First().Array.Data.Length % 2 == 0 ? grp.First().Array.U16s().Take(12) : []));
-            return 0;
-        }
-        var maxArea = (1 << (16 - bits)) - 1;
-        int changed = 0, values = 0;
-        void Patch(EsfArray arr, int start, int step)
-        {
-            if (arr.Offset < 0) throw new InvalidDataException("array offset unknown");
-            var v = arr.U16s();
-            for (var i = start; i < v.Length; i += step)
-            {
-                values++;
-                if (v[i] == 0xFFFF) continue;
-                int region = v[i] & 0x1FF, area = v[i] >> 9;
-                if (area > maxArea) throw new InvalidDataException($"area {area} of region {region} does not fit {16 - bits} area bits");
-                var nv = (ushort)(region | area << bits);
-                if (nv != v[i]) changed++;
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(arr.Offset + 2 * i), nv);
-            }
-        }
-        var masked = arrays.Where(x => x.Path.EndsWith("/MASKED_REGIONS_DATA")).Select(x => x.Array).Last();
-        Patch(masked, 0, 2);
-        var links = arrays.Where(x => x.Path.EndsWith("/REGION_AREA_DATA")).ToList();
-        foreach (var (_, arr) in links) Patch(arr, 0, 1);
-        // (REGIONS_DATA's type-0x4f arrays look like area indices - 513, 514... - but 0x4f = 0x40 | 0x0f is an array of
-        // ascii string-table indices: climate / ground type / attrition / AOI names. Never re-encode them.)
-        File.WriteAllBytes(files[1], bytes);
-        var check = MapDataRegionsCheck(files[1], bits);
-        Console.WriteLine($"re-encoded {values:N0} area values ({changed:N0} changed) at {bits} region bits: MASKED_REGIONS_DATA runs + " +
-                          $"{links.Count} REGION_AREA_DATA arrays -> {files[1]}; {check}");
+        foreach (var grp in arrays.GroupBy(x => (x.Path, x.Array.Type)))
+            Console.WriteLine($"{grp.Key.Path}  type 0x{grp.Key.Type:x2}  {grp.Count()} arrays, {grp.Sum(x => x.Array.Data.Length):N0} bytes; first: " +
+                              string.Join(" ", grp.First().Array.Data.Length % 2 == 0 ? grp.First().Array.U16s().Take(12) : []));
         return 0;
-    }
-
-    static string MapDataRegionsCheck(string path, int bits)
-    {
-        var old = MapDataRegions.RegionBits;
-        MapDataRegions.RegionBits = bits;
-        try
-        {
-            var m = MapDataRegions.Read(path);
-            var bad = m.AreaMap.Count(v => v != 0xFFFF && (v & ((1 << bits) - 1)) >= m.Regions.Count);
-            return $"read back: {m.Regions.Count} region slots, {bad} hexes with a region index out of range";
-        }
-        finally { MapDataRegions.RegionBits = old; }
     }
 }
 

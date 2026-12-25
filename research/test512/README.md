@@ -71,7 +71,7 @@ bash pack10.sh
 
 # 960 regions with 6 enclave regions; needs the patched/shadow map-data builder and the SE
 TEST512_LAND=864 TEST512_SEA=96 TEST512_ENCLAVES=6 TEST512_PACK=test1k_10bit.pack \
-  MAPDATA_SHADOW=<shadow kit> REGION_BITS=10 bash build.sh gen install caime native pack
+  MAPDATA_SHADOW=<shadow kit> bash build.sh gen install caime native pack
 bash startpos_direct.sh    # with the SE injected early
 ```
 
