@@ -25,6 +25,7 @@ public sealed class MapCheckWindow : Window
         public string Level => Intended ? "Intended" : Finding.Level.ToString();
         public string Count => Finding.Count == 0 ? "" : Finding.Count.ToString("N0");
         public string Name => Finding.Name;
+        public string Change { get; init; } = "";
         public string Repair => !Finding.CanFix ? "" : Finding.InFixAll ? "yes" : "on its own";
     }
 
@@ -35,8 +36,8 @@ public sealed class MapCheckWindow : Window
 
     private readonly ProjectPaths _paths;
     private readonly TextBox _path = new() { VerticalContentAlignment = VerticalAlignment.Center };
-    private readonly DataGrid _rules = Grid(("Code", nameof(Row.Code), 48), ("Result", nameof(Row.Level), 64), ("Places", nameof(Row.Count), 62),
-        ("Problem", nameof(Row.Name), 300), ("Repair", nameof(Row.Repair), 74));
+    private readonly DataGrid _rules = Grid(("Code", nameof(Row.Code), 48), ("Result", nameof(Row.Level), 64), ("Places", nameof(Row.Count), 56),
+        ("Change", nameof(Row.Change), 62), ("Problem", nameof(Row.Name), 270), ("Repair", nameof(Row.Repair), 74));
     private readonly DataGrid _places = Grid(("Column", nameof(Place.Col), 64), ("Row", nameof(Place.Hex), 64), ("Note", nameof(Place.Note), 380));
     private readonly TextBlock _info = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 8, 2, 8), Text = "Press Check." };
     private readonly TextBlock _status = new() { Margin = new Thickness(10, 4, 10, 6), Foreground = Theme.Brush("DimText") };
@@ -46,6 +47,9 @@ public sealed class MapCheckWindow : Window
     private readonly Button _check, _browse, _fixAll, _fixOne, _undo, _report, _intend, _apply, _cancel;
     private readonly StackPanel _previewBar;
     private Preview? _preview;
+    private MapCheckHistory.Changes _changes = MapCheckHistory.Changes.None;
+    private readonly TextBox _go = new() { Width = 90, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Go to a hex: column,row (Enter)" };
+    private readonly Button _toTiles, _build;
     private MapHexEditor? _file;
     private IReadOnlyList<MapCheck.Finding> _found = [], _intended = [];
     private bool _busy;
@@ -74,6 +78,11 @@ public sealed class MapCheckWindow : Window
             "Take the places selected in the list below (none selected: all of them) out of the check. \"Repair all\" then leaves this rule alone");
         _apply = Theme.IconButton(Theme.Glyph.Check, "Apply", async (_, _) => await ApplyAsync(), "Write the repaired map.hex", (Style)FindResource("AccentButton"));
         _cancel = Theme.IconButton(Theme.Glyph.Cancelled, "Cancel", (_, _) => { _preview = null; ShowFound(); }, "Leave map.hex as it is");
+        _toTiles = Theme.IconButton(Theme.Glyph.Map, "Show in tile map", async (_, _) => { if (_picture.Current is { } c) await CampaignTileWindow.ShowAtAsync(_paths, c.Col, c.Row); },
+            "Open the tile map at the hex ringed in white");
+        _build = Theme.IconButton(Theme.Glyph.Play, "Open Build", (_, _) => BuildWindow.Show(this, _paths).TickOnly(["lookup", "hlp_spd"]),
+            "Open the Build window with the steps that read map.hex's files ticked (lookup, hlp_spd)");
+        _build.Visibility = Visibility.Collapsed;
         _previewBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8), Children = { _apply, _cancel } };
         _places.SelectionMode = DataGridSelectionMode.Extended;
         Content = Layout();
@@ -83,7 +92,10 @@ public sealed class MapCheckWindow : Window
         _showIntended.Click += (_, _) => Fill();
         _path.TextChanged += (_, _) => Buttons();
         _rules.SelectionChanged += (_, _) => ShowSelected();
-        _places.SelectionChanged += (_, _) => { if (_places.SelectedItem is Place p) _picture.Go(p.Cell); };
+        _places.SelectionChanged += (_, _) => { if (!_picking && _places.SelectedItem is Place p) _picture.Go(p.Cell); };
+        _picture.Clicked += PlaceAt;
+        _picture.CurrentChanged += Buttons;
+        _go.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) GoTo(); };
         _picture.Hover += text => { if (!_busy) _status.Text = text; };
         Closing += (_, e) =>
         {
@@ -92,6 +104,8 @@ public sealed class MapCheckWindow : Window
             _status.Text = "Still working: close the window when it is done.";
         };
         Placement.Track(this, "mapcheck");
+        Walkthrough.Enable(this, "mapcheck");
+        InputBindings.Add(new System.Windows.Input.KeyBinding(new RelayCommand(() => Walkthrough.Start(this)), System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.None));
     }
 
     private DockPanel Layout()
@@ -101,7 +115,16 @@ public sealed class MapCheckWindow : Window
         DockPanel.SetDock(buttons, Dock.Right);
         file.Children.Add(buttons);
         file.Children.Add(_path);
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 10, 8), Children = { _fixAll, _fixOne, _undo, _intend, _report, _showPassed, _showIntended } };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 10, 8), Children = { _fixAll, _fixOne, _undo, _intend, _report, _build, _showPassed, _showIntended } }.Spot("mapcheck.tools");
+        var goBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6),
+            Children = { new TextBlock { Text = "Go to hex", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) }, _go, _toTiles } }.Spot("mapcheck.go");
+        _toTiles.Margin = new Thickness(8, 0, 0, 0);
+        var mapSide = new DockPanel();
+        DockPanel.SetDock(goBar, Dock.Top);
+        mapSide.Children.Add(goBar);
+        mapSide.Children.Add(_picture.Spot("mapcheck.map"));
+        _rules.Spot("mapcheck.rules");
+        _places.Spot("mapcheck.places");
 
         var style = new Style(typeof(DataGridCell), (Style)FindResource(typeof(DataGridCell)));
         style.Setters.Add(new Setter(ForegroundProperty, new Binding(nameof(Row.Colour))));
@@ -125,10 +148,10 @@ public sealed class MapCheckWindow : Window
         body.ColumnDefinitions.Add(new ColumnDefinition());
         var splitter = new GridSplitter { HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent };
         System.Windows.Controls.Grid.SetColumn(splitter, 1);
-        System.Windows.Controls.Grid.SetColumn(_picture, 2);
+        System.Windows.Controls.Grid.SetColumn(mapSide, 2);
         body.Children.Add(left);
         body.Children.Add(splitter);
-        body.Children.Add(_picture);
+        body.Children.Add(mapSide);
 
         var root = new DockPanel { Background = Theme.Brush("Bg") };
         DockPanel.SetDock(file, Dock.Top);
@@ -167,6 +190,8 @@ public sealed class MapCheckWindow : Window
         _fixOne.IsEnabled = ready && _rules.SelectedItem is Row { Finding.CanFix: true };
         _undo.IsEnabled = ready && _file!.Journal.Top > 0;
         _report.IsEnabled = ready;
+        _toTiles.IsEnabled = _picture.Current is not null;
+        _go.IsEnabled = _file is not null;
     }
 
     // ---------------------------------------------------------------- check and repair
@@ -227,14 +252,14 @@ public sealed class MapCheckWindow : Window
             _file!.Save("Map check: " + preview.Summary, preview.Map);
             return $"Repaired {preview.Summary}.\n" +
                    (preview.Painted > 0 ? "The tile map has to follow: open it, Errors tab, filter \"Differences from map.hex\", then Use map.hex.\n" : "") +
-                   "Open the map again if CAIME has it open. Build pathfinding, map data, lookup and startpos again.";
-        });
+                   "Open the map again if CAIME has it open. " + Rebuild;
+        }, written: true);
     }
 
-    private Task UndoAsync() => WorkAsync("Undoing…", () => _file!.Undo() is { } entry ? $"Undone: {entry.Label}" : "Nothing to undo.");
+    private Task UndoAsync() => WorkAsync("Undoing…", () => _file!.Undo() is { } entry ? $"Undone: {entry.Label}" : "Nothing to undo.", written: true);
 
     /// <summary>Does the work and checks the map again, off the UI thread; then shows the result, with the work's message.</summary>
-    private async Task WorkAsync(string status, Func<string> work)
+    private async Task WorkAsync(string status, Func<string> work, bool written = false)
     {
         if (_busy) return;
         _busy = true;
@@ -247,11 +272,14 @@ public sealed class MapCheckWindow : Window
             var (message, found) = await Task.Run(() =>
             {
                 var m = work();
-                return (m, _file!.Check());
+                var check = _file!.Check();
+                _changes = _file.Compare(check);
+                return (m, check);
             });
             (_found, _intended) = found;
             ShowFound(selected);
             if (message.Length > 0) _info.Text = message;
+            if (written) _build.Visibility = Visibility.Visible;
         }
         catch (Exception e)
         {
@@ -273,7 +301,7 @@ public sealed class MapCheckWindow : Window
         Fill(select);
         var intended = _intended.Sum(f => f.Count);
         _status.Text = $"{map.MapName}, {map.W} × {map.H} hexes: {Number(_found, MapCheck.Level.Error)} errors, {Number(_found, MapCheck.Level.Warning)} warnings, " +
-                       $"{Number(_found, MapCheck.Level.Passed)} rules passed{(intended > 0 ? $", {intended:N0} places marked as intended" : "")}";
+                       $"{Number(_found, MapCheck.Level.Passed)} rules passed{(_changes.Any ? $"; since the last version {_changes.NewCount:N0} new, {_changes.SolvedCount:N0} solved" : "")}{(intended > 0 ? $", {intended:N0} places marked as intended" : "")}";
     }
 
     private static int Number(IReadOnlyList<MapCheck.Finding> found, MapCheck.Level level) => found.Count(f => f.Level == level);
@@ -287,13 +315,83 @@ public sealed class MapCheckWindow : Window
         var rows = _found.Where(f => _showPassed.IsChecked == true || f.Count > 0).OrderByDescending(f => f.Level).Select(f => new Row(f, Theme.Brush(f.Level switch
         {
             MapCheck.Level.Error => "Error", MapCheck.Level.Warning => "Warn", _ => "DimText",
-        }), false)).ToList();
+        }), false) { Change = ChangeOf(f.Code) }).ToList();
         if (_showIntended.IsChecked == true) rows.AddRange(_intended.Select(f => new Row(f, Theme.Brush("DimText"), true)));
         _rules.ItemsSource = rows;
         _rules.SelectedItem = rows.FirstOrDefault(r => r.Code == select && r.Intended == wasIntended) ?? rows.FirstOrDefault(r => r.Code == select) ?? rows.FirstOrDefault();
         if (rows.Count == 0) _info.Text = "No problems found.";
         ShowSelected();
     }
+
+    private string ChangeOf(string code)
+    {
+        var (added, solved) = (_changes.New.GetValueOrDefault(code)?.Count ?? 0, _changes.Solved.GetValueOrDefault(code));
+        return (added > 0 ? $"+{added:N0} " : "") + (solved > 0 ? $"−{solved:N0}" : "");
+    }
+
+    /// <summary>What has to be built again after map.hex changed.</summary>
+    internal const string Rebuild = "Build again: pathfinding, map data, trade routes and lookup in CAIME, then the steps lookup and hlp_spd here, then the startpos.";
+
+    /// <summary>Opens the check of the map's map.hex (or brings its window up) at a hex.</summary>
+    public static async Task ShowAtAsync(ProjectPaths paths, int col, int row)
+    {
+        var hex = MapHexEditor.KitPath(paths);
+        var window = Application.Current.Windows.OfType<MapCheckWindow>().FirstOrDefault(w => w._file?.Path.Equals(Path.GetFullPath(hex), StringComparison.OrdinalIgnoreCase) == true);
+        if (window is null)
+        {
+            (window = new MapCheckWindow(paths)).Show();
+            await window.CheckAsync();
+        }
+        else window.Activate();
+        if (window._file is not { } file || col >= file.Map.W || row >= file.Map.H) return;
+        window.PlaceAt(row * file.Map.W + col);
+        window._picture.Go(row * file.Map.W + col);
+    }
+
+    private void GoTo()
+    {
+        var parts = _go.Text.Trim(' ', '[', ']').Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
+        if (_file is not { Map: var map } || parts.Length != 2 || !int.TryParse(parts[0], out var c) || !int.TryParse(parts[1], out var r) || c < 0 || r < 0 || c >= map.W || r >= map.H)
+        {
+            _status.Text = "Type a hex as column,row, for example 415,234.";
+            return;
+        }
+        _picture.Go(r * map.W + c);
+    }
+
+    /// <summary>Selects the place at (or right next to) a hex: of the selected rule if it has one there, else of any rule.</summary>
+    private void PlaceAt(int cell)
+    {
+        if (_file is null || _busy) return;
+        var near = Enumerable.Range(0, 6).Select(d => _file.Map.Nb[cell * 6 + d]).Prepend(cell).Where(i => i >= 0).ToList();
+        if (Select() || _preview is not null) return;
+        foreach (var row in _rules.Items.OfType<Row>().OrderByDescending(r => r.Finding.At.Any(a => a.Cell == cell)))
+            if (row.Finding.At.Any(a => near.Contains(a.Cell)))
+            {
+                _rules.SelectedItem = row;
+                _rules.ScrollIntoView(row);
+                Select();
+                return;
+            }
+        _picture.SetCurrent(cell);
+
+        bool Select()
+        {
+            foreach (var i in near)
+                if (_places.Items.OfType<Place>().FirstOrDefault(p => p.Cell == i) is { } place)
+                {
+                    _picking = true;
+                    _places.SelectedItem = place;
+                    _picking = false;
+                    _places.ScrollIntoView(place);
+                    _picture.SetCurrent(i);
+                    return true;
+                }
+            return false;
+        }
+    }
+
+    private bool _picking;      // a place chosen on the map: do not move the map under the mouse
 
     private void Intend()
     {
@@ -315,7 +413,7 @@ public sealed class MapCheckWindow : Window
             return;
         }
         _info.Text = $"{f.Code}  {f.Name}{(f.Detail.Length > 0 ? $" ({f.Detail})" : "")}\n" + (f.Count == 0 ? "Passed." : $"In game: {f.Effect}\nWhat to do: {f.HowTo}");
-        _places.ItemsSource = f.At.Take(MostPlaces).Select(a => new Place(a.Cell, a.Cell % _file.Map.W, a.Cell / _file.Map.W, a.Note)).ToList();
+        _places.ItemsSource = f.At.Take(MostPlaces).Select(a => new Place(a.Cell, a.Cell % _file.Map.W, a.Cell / _file.Map.W, _changes.New.GetValueOrDefault(f.Code)?.Contains(a.Cell) == true ? (a.Note.Length > 0 ? "new: " + a.Note : "new") : a.Note)).ToList();
         _picture.Mark(f.At.Select(a => a.Cell).ToList());
     }
 
@@ -360,7 +458,7 @@ public sealed class MapCheckWindow : Window
     /// <summary>map.hex from above, one pixel per hex (north up): drag to move, wheel to zoom, rings around the marked hexes.</summary>
     private sealed class HexPicture : FrameworkElement
     {
-        private static readonly Pen Ring = Frozen(new SolidColorBrush(Color.FromRgb(255, 60, 200)), 1.6), Current = Frozen(Brushes.White, 2.4);
+        private static readonly Pen Ring = Frozen(new SolidColorBrush(Color.FromRgb(255, 60, 200)), 1.6), CurrentRing = Frozen(Brushes.White, 2.4);
 
         private LogicMap? _map;
         private BitmapSource? _bitmap;
@@ -370,7 +468,19 @@ public sealed class MapCheckWindow : Window
         private Point _origin;
         private Point? _drag;
 
+        private Point _down;
+
         public event Action<string>? Hover;
+        public event Action<int>? Clicked;
+        public event Action? CurrentChanged;
+        public (int Col, int Row)? Current => _map is null || _current < 0 ? null : (_current % _map.W, _current / _map.W);
+
+        public void SetCurrent(int cell)
+        {
+            _current = cell;
+            InvalidateVisual();
+            CurrentChanged?.Invoke();
+        }
 
         public HexPicture()
         {
@@ -398,15 +508,14 @@ public sealed class MapCheckWindow : Window
         public void Mark(IReadOnlyList<int> cells)
         {
             _marks = cells;
-            _current = -1;
-            InvalidateVisual();
+            SetCurrent(-1);
         }
 
         /// <summary>Centres a hex.</summary>
         public void Go(int cell)
         {
             if (_map is null) return;
-            _current = cell;
+            SetCurrent(cell);
             _zoom = Math.Max(_zoom, 8);
             _origin = default;
             var p = At(cell);
@@ -438,7 +547,7 @@ public sealed class MapCheckWindow : Window
                 if (view.Contains(p) && drawn.Add(((int)p.X / 3, (int)p.Y / 3))) dc.DrawEllipse(null, Ring, p, radius, radius);
                 if (drawn.Count > 6000) break;
             }
-            if (_current >= 0) dc.DrawEllipse(null, Current, At(_current), radius + 5, radius + 5);
+            if (_current >= 0) dc.DrawEllipse(null, CurrentRing, At(_current), radius + 5, radius + 5);
         }
 
         protected override void OnMouseWheel(System.Windows.Input.MouseWheelEventArgs e)
@@ -453,7 +562,7 @@ public sealed class MapCheckWindow : Window
 
         protected override void OnMouseDown(System.Windows.Input.MouseButtonEventArgs e)
         {
-            _drag = e.GetPosition(this);
+            _drag = _down = e.GetPosition(this);
             CaptureMouse();
         }
 
@@ -461,6 +570,7 @@ public sealed class MapCheckWindow : Window
         {
             _drag = null;
             ReleaseMouseCapture();
+            if ((e.GetPosition(this) - _down).Length < 4 && HexAt(_down) is { } cell) Clicked?.Invoke(cell);
         }
 
         protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
@@ -473,9 +583,14 @@ public sealed class MapCheckWindow : Window
                 InvalidateVisual();
                 return;
             }
-            if (_map is null) return;
+            if (HexAt(p) is { } i) Hover?.Invoke(Describe(_map!, i));
+        }
+
+        private int? HexAt(Point p)
+        {
+            if (_map is null) return null;
             int c = (int)Math.Floor((p.X - _origin.X) / _zoom), r = _map.H - 1 - (int)Math.Floor((p.Y - _origin.Y) / _zoom);
-            if (c >= 0 && r >= 0 && c < _map.W && r < _map.H) Hover?.Invoke(Describe(_map, r * _map.W + c));
+            return c >= 0 && r >= 0 && c < _map.W && r < _map.H ? r * _map.W + c : null;
         }
 
         private static string Describe(LogicMap m, int i)

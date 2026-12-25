@@ -86,6 +86,17 @@ public sealed partial class CampaignTileWindow : Window
         Loaded += async (_, _) => { _firstLoad = LoadAsync(); await _firstLoad; };
     }
 
+    /// <summary>Opens the tile map of <paramref name="paths"/> (or brings its window up) at a hex.</summary>
+    public static async Task ShowAtAsync(ProjectPaths paths, int col, int row)
+    {
+        var window = Application.Current.Windows.OfType<CampaignTileWindow>().FirstOrDefault(w => w._paths.AkTerrainDir == paths.AkTerrainDir);
+        if (window is null) (window = new CampaignTileWindow(paths)).Show();
+        else window.Activate();
+        if (window._firstLoad is { } load) await load;
+        window._view.Selected = (col, row);
+        window._view.CentreOn(col, row, 22);
+    }
+
     private UIElement BuildLayout()
     {
         var dock = new DockPanel();

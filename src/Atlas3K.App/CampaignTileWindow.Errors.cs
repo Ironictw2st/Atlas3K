@@ -48,7 +48,10 @@ public sealed partial class CampaignTileWindow
         Content = "Repair may change rivers", Margin = new Thickness(0, 0, 0, 4),
         ToolTip = "Closes more holes, but moves or removes river hexes: map.hex has to follow, or armies are stopped where no river shows",
     };
-    private Button _applyFix = null!, _repair = null!;
+    private Button _applyFix = null!, _repair = null!, _stopRepair = null!;
+    private readonly System.Windows.Threading.DispatcherTimer _repairClock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private DateTime _repairStart;
+    private string _repairStep = "";
     private CancellationTokenSource? _repairCancel;
     private sealed record ReadLogic(string Path, DateTime Time, LogicMap Map);
     private ReadLogic? _logic;
@@ -64,8 +67,11 @@ public sealed partial class CampaignTileWindow
         tools.Children.Add(Theme.IconButton(Theme.Glyph.Warning, "Find holes", (_, _) => Simulate(),
             "Run BOB's tile matching on the map (1-3 min, in the background) to find points that get no tile"));
         tools.Children.Add(_repair = Theme.IconButton(Theme.Glyph.Build, "Repair holes", (_, _) => RepairHoles(),
-            "Repaint coast hexes until BOB has a tile for every hex (minutes on a large map, in the background; press again to stop). One undoable stroke"));
-        panel.Children.Add(tools);
+            "Repaint coast hexes until BOB has a tile for every hex (minutes on a large map, in the background). One undoable stroke"));
+        tools.Children.Add(_stopRepair = Theme.IconButton(Theme.Glyph.Stop, "Stop", (_, _) => _repairCancel?.Cancel(), "Stop the repair: nothing is changed"));
+        _stopRepair.Visibility = Visibility.Collapsed;
+        _repairClock.Tick += (_, _) => ShowRepairProgress();
+        panel.Children.Add(tools.Spot("tiles.repair"));
         panel.Children.Add(_repairRivers);
         _showWarnings.Click += (_, _) => { RefreshErrorList(); RefreshOverlay(); };
         panel.Children.Add(_showWarnings);
@@ -77,7 +83,7 @@ public sealed partial class CampaignTileWindow
             if (_selectedError is { } e && !_visible.Contains(e)) SelectError(null, centre: false);
             RefreshOverlay();
         };
-        panel.Children.Add(_filter);
+        panel.Children.Add(_filter.Spot("tiles.filter"));
         ScrollViewer.SetHorizontalScrollBarVisibility(_errorTree, ScrollBarVisibility.Disabled);
         _errorTree.SelectedItemChanged += (_, _) =>
         {
@@ -92,6 +98,11 @@ public sealed partial class CampaignTileWindow
         fixRow.Children.Add(_applyFix);
         fixRow.Children.Add(Theme.IconButton(Theme.Glyph.Up, "Prev", (_, _) => Step(-1), "Previous error (Shift+N)"));
         fixRow.Children.Add(Theme.IconButton(Theme.Glyph.Down, "Next", (_, _) => Step(+1), "Next error (N)"));
+        fixRow.Children.Add(Theme.IconButton(Theme.Glyph.Map, "In Map check", async (_, _) =>
+        {
+            if (_selectedError is { } e) await MapCheckWindow.ShowAtAsync(_paths, e.Col, e.Row);
+            else _status.Text = "Select an error first.";
+        }, "Show this hex in map.hex (Map check)"));
         panel.Children.Add(fixRow);
         _syncPanel.Children.Add(new TextBlock { Text = "The picture and map.hex differ. Which one is right?", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         _syncPanel.Children.Add(_syncScope);
@@ -203,19 +214,23 @@ public sealed partial class CampaignTileWindow
         }
     }
 
-    /// <summary>Runs <see cref="TileAutoRepair"/> on the map as it is now and applies the result as one unsaved stroke. While it
-    /// runs, the button stops it.</summary>
+    private void ShowRepairProgress() =>
+        _status.Text = $"Repairing holes, {DateTime.Now - _repairStart:m\\:ss}{(_repairStep.Length > 0 ? ": " + _repairStep : "")}. You can keep looking around; Stop changes nothing.";
+
+    /// <summary>Runs <see cref="TileAutoRepair"/> on the map as it is now and applies the result as one unsaved stroke.</summary>
     private void RepairHoles()
     {
-        if (_repairCancel is { } running) { running.Cancel(); return; }
-        if (_map == null || _db == null || _editor == null || _fixRunning) return;
+        if (_repairCancel is not null || _map == null || _db == null || _editor == null || _fixRunning) return;
         _fixRunning = true;
         var stop = _repairCancel = new CancellationTokenSource();
         UpdateErrorDetail();
         var map = new HexTileMap(_map.PixelWidth, _map.PixelHeight, (uint[])_map.Pixels.Clone());
         var (db, editor, vanilla, rivers) = (_db, _editor, TileMapValidator.DefaultVanillaTileMap(_paths), _repairRivers.IsChecked == true);
-        IProgress<string> progress = new Progress<string>(text => { if (_repairCancel == stop) _status.Text = $"Repairing holes… {text}  (press Repair holes again to stop)"; });
-        progress.Report("");
+        IProgress<string> progress = new Progress<string>(text => { if (_repairCancel == stop) { _repairStep = text; ShowRepairProgress(); } });
+        (_repairStart, _repairStep) = (DateTime.Now, "");
+        (_repair.IsEnabled, _stopRepair.Visibility) = (false, Visibility.Visible);
+        _repairClock.Start();
+        ShowRepairProgress();
         Task.Run(() => new TileAutoRepair(map, db, editor.Climate(map), TileMapValidator.VanillaCoasts(vanilla, db), TileAutoRepair.Locks(map, Logic(map, out _)))
         {
             AllowRiverEdits = rivers, Log = progress.Report, Cancel = stop.Token,
@@ -223,6 +238,8 @@ public sealed partial class CampaignTileWindow
         {
             _fixRunning = false;
             _repairCancel = null;
+            _repairClock.Stop();
+            (_repair.IsEnabled, _stopRepair.Visibility) = (true, Visibility.Collapsed);
             UpdateErrorDetail();
             if (stop.IsCancellationRequested) { _status.Text = "Repair stopped: nothing changed."; return; }
             if (!t.IsCompletedSuccessfully) { _status.Text = "Repair failed: " + t.Exception?.InnerException?.Message; return; }
@@ -368,7 +385,7 @@ public sealed partial class CampaignTileWindow
         catch (Exception e) { ErrorDialog.Show(this, "map.hex was not changed.", e); return; }
         FindErrors();
         UpdateErrorDetail();
-        _status.Text = $"map.hex: {edit.Changed.Count:N0} hexes changed.";
+        _status.Text = $"map.hex: {edit.Changed.Count:N0} hexes changed. {MapCheckWindow.Rebuild}";
     }
 
     private void UndoHex()

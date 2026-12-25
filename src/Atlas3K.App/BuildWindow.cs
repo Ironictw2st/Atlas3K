@@ -435,6 +435,15 @@ public sealed class BuildWindow : Window
         return new BuildRunner.Request { Segments = segments, Steps = steps, CustomSteps = custom };
     }
 
+    /// <summary>Ticks only these compile steps, for this session: what has to be built again after an edit.</summary>
+    public void TickOnly(IReadOnlyCollection<string> steps)
+    {
+        if (_running || _project is null) return;
+        foreach (var row in _rows.Values.Where(r => r.Step is not null)) row.Check.IsChecked = steps.Contains(row.Step);
+        if (_rows.TryGetValue("compile", out var compile)) compile.Check.IsChecked = true;
+        _progress.Text = $"Ticked: {string.Join(", ", steps)}. Press Build all.";
+    }
+
     /// <summary>Build all (the ticked segments), as the toolbar button / F5.</summary>
     public void BuildAll() => Run(AllRequest());
 

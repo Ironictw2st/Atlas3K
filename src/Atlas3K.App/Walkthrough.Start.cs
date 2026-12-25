@@ -14,6 +14,8 @@ public static partial class Walkthroughs
             "Props, entities, prefabs and layers of the map, in a top-down view and in 3D. Add new props and clamp floating ones to the ground here."),
         new("start.tiles", "Tile map",
             "Paint the campaign tile map hex by hex (roads, rivers, coast, mountains) with live checks for tiles the build can't place."),
+        new("start.mapcheck", "Map check",
+            "Finds mistakes in map.hex (regions, towns, roads, rivers) that crash the game or stop a build, and repairs most of them."),
         new("start.painter", "Terrain painter",
             "Raise, lower and smooth the heights, paint ground textures and place or erase trees on the compiled map."),
         new("start.build", "Build",

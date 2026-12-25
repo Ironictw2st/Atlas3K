@@ -28,8 +28,13 @@ static class MapCheckCommands
             if (a.Contains("--not-intended")) Mark(file, Value("--not-intended"), false);
 
             var (found, intended) = file.Check(map);
+            var changes = map is null ? file.Compare((found, intended)) : MapCheckHistory.Changes.None;
             if (json) Console.WriteLine(Json(file, found, intended, limit).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            else Print(file, found, intended, limit);
+            else
+            {
+                Print(file, found, intended, limit);
+                if (changes.Any) Console.WriteLine($"since the last version: {changes.NewCount} new{List(changes.New.Select(x => (x.Key, x.Value.Count)))}, {changes.SolvedCount} solved{List(changes.Solved.Select(x => (x.Key, x.Value)))}");
+            }
             return found.Any(f => f.Level == MapCheck.Level.Error) ? 1 : 0;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
@@ -72,6 +77,9 @@ static class MapCheckCommands
             file.Intended.Set(code, cells, width, intended);
         }
     }
+
+    private static string List(IEnumerable<(string Code, int Count)> codes) =>
+        string.Join(", ", codes.Select(c => $"{c.Code} x{c.Count}")) is { Length: > 0 } s ? $" ({s})" : "";
 
     private static void Print(MapHexEditor file, IReadOnlyList<MapCheck.Finding> found, IReadOnlyList<MapCheck.Finding> intended, int limit)
     {

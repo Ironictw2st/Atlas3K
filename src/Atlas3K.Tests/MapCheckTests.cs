@@ -320,4 +320,33 @@ public class MapCheckTests
         map.SetHex(5, 5, 0xffff00);
         Assert.Equal("beach in the picture, plain land in map.hex", Assert.Single(TileLogicCheck.Find(map, logic)).Message);
     }
+
+    [Fact]
+    public void ChangesSinceTheLastVersionAreRemembered()
+    {
+        var dir = Directory.CreateTempSubdirectory("a3k_mapcheck").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "map.hex");
+            var map = Coast();
+            map.Climate[At(4, 4)] = -1;
+            File.WriteAllBytes(path, map.ToBytes());
+            var file = new MapHexEditor(new ProjectPaths { OutputRoot = Path.Combine(dir, "out") }, path);
+            Assert.False(file.Compare(file.Check()).Any);           // the first check has nothing to compare with
+
+            map.Climate[At(4, 4)] = 0;
+            map.Climate[At(5, 5)] = map.Climate[At(6, 6)] = -1;
+            File.WriteAllBytes(path, map.ToBytes());
+            file.Reload();
+            for (var again = 0; again < 2; again++)                 // the same file again: the same answer
+            {
+                var changes = file.Compare(file.Check());
+                Assert.Equal([At(5, 5), At(6, 6)], changes.New["E1"].Order());
+                Assert.Equal(1, changes.Solved["E1"]);
+            }
+            file.Intended.Set("E1", [At(5, 5)], W, true);           // a mark solves nothing
+            Assert.Equal(1, file.Compare(file.Check()).SolvedCount);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }

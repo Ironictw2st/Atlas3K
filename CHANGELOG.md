@@ -7,6 +7,9 @@
   - 24 repairs. The window lists and rings what a repair would change; nothing is written until *Apply*. Each repair can
     be undone (`map-check --undo`).
   - *Mark as intended* takes findings that are on purpose out of the check (`map-check --intended D1:415,234`).
+  - Says what is new and what is solved since the last version of `map.hex`.
+  - Click a ring on the map to select its problem, go to a hex by its numbers, and jump between Map check and the tile
+    map. *Open Build* ticks the steps to run after a change.
   - *Repair all* leaves out repairs that need your judgement: region order, closed-off land and coast redraws.
 - **Repair holes** in the tile map's *Errors* tab, or `tiles-repair`: repaints hexes until BOB's tile matching finds a
   tile everywhere it can. Rivers are left alone unless you allow river changes. It can move coast hexes, so run

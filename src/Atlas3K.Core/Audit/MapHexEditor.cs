@@ -23,6 +23,10 @@ public sealed class MapHexEditor
     public (IReadOnlyList<MapCheck.Finding> Open, IReadOnlyList<MapCheck.Finding> Intended) Check(LogicMap? map = null) =>
         Intended.Split(new MapCheck(map ?? Map).Check(), Map.W);
 
+    /// <summary>What is new and what is solved since the file was last another one.</summary>
+    public MapCheckHistory.Changes Compare((IReadOnlyList<MapCheck.Finding> Open, IReadOnlyList<MapCheck.Finding> Intended) found) =>
+        new MapCheckHistory(Journal.Dir).Update(_hash, [.. found.Open, .. found.Intended], Map.W);
+
     /// <summary>The map after a repair, on a copy: nothing is written until <see cref="Save"/> gets it.</summary>
     /// <param name="codes">The rules to repair; null = every repair marked for it, except rules with intended places.</param>
     public (LogicMap Map, MapCheck.FixResult Result) TryRepair(IReadOnlyList<string>? codes)
