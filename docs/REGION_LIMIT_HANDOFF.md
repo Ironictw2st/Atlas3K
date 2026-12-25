@@ -4,7 +4,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 
 ## 1. Current state
 
-**Proven on flat test maps (10-11 October 2026):**
+**Proven in the game (flat test maps 10-11 October 2026, the real map 25 December 2026):**
 
 | Map | Regions | Layout | Result |
 |---|---|---|---|
@@ -13,6 +13,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 | test520 | 456 land + 64 sea | 10-bit | loads; the AI ran to turn 5 |
 | test520 land-only | 520 land | 10-bit | loads; the AI ran to turn 5 |
 | test1k | 864 land + 96 sea, 6 regions with 3 enclaves each | 10-bit | loads; the AI ran to turn 7; save, full restart and reload all worked |
+| regions1024 (real map) | the 190E map split into 896 land + 119 sea | 10-bit | 23 turns in two campaigns, sieges, save and load in one session; see [the recipe and results](../research/regions1024/README.md) |
 
 - **How they were tested.** Each test pack repoints the vanilla grand campaign (`3k_main_campaign_map`) at a generated flat map called `3k_test512_map`. It uses vanilla's 892×702 hex grid and world size. Cao Cao (the player) has one province and 8 AI factions have one each. The game was run with the Script Extender (SE) `map-extended` build injected, and turns were ended with the AI playing.
 - **Atlas3K pieces in this repo:**
@@ -24,12 +25,12 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 
 ## 2. What is not done
 
-- **A real campaign map past 511 regions.** Nobody has made one yet. It needs all of these:
+- **A real campaign map designed for more than 511 regions.** The split 190E map shows that the game plays one, but its new regions have no towns. A finished map needs all of these:
   - **map_data:** the patched CA builder (section 5) or `research/test512/mapdata.py`. That native writer matches CA's values except for list order and one float, and has only been used on the flat maps.
   - **startpos:** built with the SE injected (section 3). A startpos built under an older SE or DLL must be rebuilt.
   - **Region and province DB:** `regions`, `provinces`, the `start_pos_*` tables, and the region slots in the kit DB. `kit_db.py` and `pack_db.py` show the shape for the test map only.
   - **spd / hlp:** hlp holds area keys, so rebuild it from the 10-bit `map_data.esf` (the layout is found by itself). spd holds none.
-  - **AI caches:** the SE gives the region-pair caches a 1024 stride. They have only been tested on flat maps with few factions.
+  - **AI caches:** the SE gives the region-pair caches a 1024 stride. Tested on the split 190E map with over 100 factions.
   - **Multiplayer:** not tested. `map_region_bits` is part of the SE's multiplayer version lock, so both players need the same value.
 - **More than one area per region past slot 511** has only been tested through the 6 enclave regions on test1k.
 - **The CA builder patch** has only been tested with these flat maps.
@@ -142,13 +143,8 @@ The scripts and helpers are all in the repo. These aren't, because they're CA's 
 
 ## 7. Next steps, in priority order
 
-1. **Build a real map past 511** (e.g. vanilla `3k_dlc07_main_map` with regions split to ~600).
-   - *Acceptance:*
-     - `map-data-reencode --list` / `MapDataRegions` reads back with 0 out-of-range hexes;
-     - the startpos builds;
-     - a new campaign loads with the SE at 10 bits;
-     - 10 AI turns run without a hang;
-     - save → full restart → load works.
+1. **Finish the real-map test** (`research/regions1024`). Done: startpos, new campaign, 17 AI turns, sieges, save and load in one session.
+   - *Acceptance:* save → full restart → load works; trade between factions past slot 511 works.
 2. **Run a 9-bit control on the same real map at ≤511 regions.**
    - *Acceptance:* with the 10-bit re-encode and `map_region_bits=10`, spawn locations, adjacency and turn-1 AI moves match the 9-bit run.
 3. **Test multiplayer.**

@@ -24,4 +24,27 @@ Work on a **copy** of the assembly kit. A small one is enough: `binaries`, `raw_
 
 Step 4 on an unchanged 190E map gives the same `pathfinding.ppd` and `trade_routes.ptd` as the ones in the released pack, byte for byte.
 
-State: steps 1 to 6 are done on a 1015-region copy of the 190E map. Step 7 and play in the game are still to be tested.
+## Result in the game (25 December 2026)
+
+A copy of the 190E map (1960x1211 hexes) split into 1015 regions, `first`, so nearly every real town was past slot 511. Script Extender
+0.50.0-beta.3 plus the 10-bit patch, `map_region_bits=10`, with the mod's normal mod list.
+
+| Check | Result |
+|---|---|
+| Startpos | built on the first try in 23 minutes |
+| New campaign | loads in 72 s |
+| Turns | Cao Cao for 17 turns, Yuan Shao for 6: no crash, no hang |
+| Time from end turn to next turn | 44 to 71 s (not compared with the same map at 505 regions) |
+| Region of every character | right for all of them on turns 1, 12 and 16 (681, 934 and 945 characters; the rest were at sea or in a region with no town) |
+| Neighbours | all 1088 pairs the game lists touch on the map |
+| AI | 189 towns had changed owner by turn 12, 188 of them past slot 511 |
+| Player siege | a town at slot 820: siege battle loads, won, town occupied; the AI took it back later |
+| Save and load | works within one session |
+
+`verify_positions.py` does the position and neighbour checks.
+
+**Still open:** save, full restart and load on this map (this worked on the flat 960-region map); trade; multiplayer. The region
+lookup texture was not rebuilt, so hovering over a new region shows the name of the region it was cut from.
+
+**A region without a town is missing from the script's region list,** and a character standing in one has no region
+(`has_region()` is false). That is how the game works, whatever the number of regions, but a mod's scripts have to allow for it.
