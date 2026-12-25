@@ -155,8 +155,30 @@ public static class TileMapValidator
                 Add("match.no_tile", TileMapFinding.Error,
                     $"{sim.NoTile.Count} tile-map points get no tile (see-through holes in game), in {sim.NoTileHexes(map).Count} hexes",
                     sim.NoTileHexes(map), sim.NoTile.Count);
+            KeepUnseenAtHoles(map, sim, findings, Add);
         }
         return new TileMapReport(paths.MapName, tileMapPath, map.Width, map.Height, findings, simulation);
+    }
+
+    /// <summary>"pattern.unseen" only guesses at holes. Once the tiles were really matched, it stays for the hexes at or
+    /// next to a hole and goes where the tiles fit.</summary>
+    private static void KeepUnseenAtHoles(HexTileMap map, TileMatchResult sim, List<TileMapFinding> findings,
+                                          Action<string, string, string, IReadOnlyList<int[]>?, int?> add)
+    {
+        var at = findings.FindIndex(f => f.Code == "pattern.unseen");
+        if (at < 0) return;
+        var near = new HashSet<int>();
+        foreach (var h in sim.NoTileHexes(map))
+        {
+            near.Add(map.Index(h[0], h[1]));
+            for (var d = 0; d < 6; d++)
+                if (map.Neighbour(h[0], h[1], d, out var c, out var r)) near.Add(map.Index(c, r));
+        }
+        var kept = findings[at].AllHexes.Where(h => near.Contains(map.Index(h[0], h[1]))).ToList();
+        findings.RemoveAt(at);
+        if (kept.Count > 0)
+            add("pattern.unseen", TileMapFinding.Warning,
+                $"{kept.Count} coast / river / crossing hexes at a hole have a 7-hex neighbourhood CA's map never uses: reshape them", kept, null);
     }
 
     /// <summary>The tile map's own folder when it holds a climate map, else the kit's map folder (a candidate tile map
@@ -497,7 +519,11 @@ public static class TileMapValidator
     // ---------------------------------------------------------------- hex rules
 
     /// <summary>What CA's own tile map uses: its 7-hex neighbourhood patterns and its tile sets.</summary>
-    internal sealed record VanillaReference(HashSet<long> Patterns, HashSet<string> Sets);
+    internal sealed record VanillaReference(HashSet<long> Patterns, HashSet<string> Sets)
+    {
+        /// <summary>The patterns with some sides blanked, per mask of blanked sides (for hexes on the map border).</summary>
+        public ConcurrentDictionary<int, HashSet<long>> WithoutSides { get; } = new();
+    }
 
     private static readonly ConcurrentDictionary<string, VanillaReference> VanillaReferences = new(StringComparer.OrdinalIgnoreCase);
 
@@ -518,8 +544,65 @@ public static class TileMapValidator
         return k;
     }
 
-    internal static VanillaReference? LoadVanilla(string path, CampaignTileDatabase db) =>
-        !File.Exists(path) ? null : VanillaReferences.GetOrAdd(path, p =>
+    /// <summary>True when CA's map has this hex's neighbourhood. Sides off the map match anything: CA's map touches its
+    /// own border too rarely to compare with.</summary>
+    private static bool SeenInVanilla(VanillaReference vanilla, HexTileMap map, int[] cats, int c, int r)
+    {
+        var key = PatternKey(map, cats, c, r);
+        if (vanilla.Patterns.Contains(key)) return true;
+        var off = 0;
+        for (var d = 0; d < 6; d++) if (!map.Neighbour(c, r, d, out _, out _)) off |= 1 << d;
+        return off != 0 && vanilla.WithoutSides.GetOrAdd(off, mask => vanilla.Patterns.Select(k =>
+        {
+            long place = 1;
+            for (var d = 5; d >= 0; d--, place *= 12) if ((mask >> d & 1) != 0) k -= k / place % 12 * place;
+            return k;
+        }).ToHashSet()).Contains(key);
+    }
+
+    /// <summary>The coast neighbourhoods of CA's map, as <see cref="TileAutoRepair"/> compares them (<see cref="TileAutoRepair.CoastKey"/>).</summary>
+    public static HashSet<long> VanillaCoasts(string path, CampaignTileDatabase db)
+    {
+        var coasts = new HashSet<long>();
+        Span<int> around = stackalloc int[6];
+        foreach (var pattern in LoadVanilla(path, db).Patterns)
+        {
+            var k = pattern;
+            for (var d = 5; d >= 0; d--, k /= 12)
+                around[d] = (int)(k % 12) switch { Black => 9, var x and <= CliffEnd => x, _ => 0 };
+            if (k is Beach or Cliff or CliffEnd) coasts.Add(TileAutoRepair.CoastKey((int)k, around));
+        }
+        return coasts;
+    }
+
+    /// <summary>The patterns and tile sets of CA's map kept in the program, for computers without CA's tile map: the sets
+    /// on the first line, then the pattern keys as differences.</summary>
+    private static readonly Lazy<VanillaReference> BuiltIn = new(() =>
+    {
+        using var reader = new StreamReader(typeof(TileMapValidator).Assembly.GetManifestResourceStream("vanilla_patterns.txt")!);
+        var sets = reader.ReadLine()!.Split(' ').ToHashSet();
+        long key = 0;
+        return new VanillaReference(reader.ReadToEnd().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(x => key += long.Parse(x)).ToHashSet(), sets);
+    });
+
+    /// <summary>The text <see cref="BuiltIn"/> reads, made from CA's tile map.</summary>
+    public static string ReferenceText(string vanillaTileMap, CampaignTileDatabase db)
+    {
+        var vanilla = LoadVanilla(vanillaTileMap, db);
+        var text = new System.Text.StringBuilder(string.Join(' ', vanilla.Sets.Order(StringComparer.Ordinal)));
+        long last = 0;
+        var n = 0;
+        foreach (var k in vanilla.Patterns.Order())
+        {
+            text.Append(n++ % 20 == 0 ? '\n' : ' ').Append(k - last);
+            last = k;
+        }
+        return text.Append('\n').ToString();
+    }
+
+    /// <summary>The reference made from the given tile map, or the built-in one when there is no such file.</summary>
+    internal static VanillaReference LoadVanilla(string path, CampaignTileDatabase db) =>
+        !File.Exists(path) ? BuiltIn.Value : VanillaReferences.GetOrAdd(path, p =>
         {
             var map = HexTileMap.Read(p);
             var groups = PlacementColours(db);
@@ -600,11 +683,7 @@ public static class TileMapValidator
             add("river.crossing", TileMapFinding.Warning,
                 $"{crossings.Count} river crossings are in a layout CA's map never uses (BOB found no tile for those in earlier rounds): keep the river straight through and the road across it", crossings, null);
 
-        if (LoadVanilla(vanillaTileMap, db) is not { } vanilla)
-        {
-            add("pattern.reference", TileMapFinding.Info, $"vanilla tile map not found ({vanillaTileMap}): neighbourhood pattern check skipped", null, null);
-            return;
-        }
+        var vanilla = LoadVanilla(vanillaTileMap, db);
         var unusedSets = new Dictionary<string, List<int[]>>();
         for (var r = 0; r < map.Height; r++)
             for (var c = 0; c < map.Width; c++)
@@ -617,7 +696,7 @@ public static class TileMapValidator
         var unseen = new List<int[]>();
         for (var r = 0; r < map.Height; r++)
             for (var c = 0; c < map.Width; c++)
-                if ((scope == null || scope[map.Index(c, r)]) && Cat(c, r) is Beach or Cliff or CliffEnd or River or Start or Mouth or Crossing && !vanilla.Patterns.Contains(PatternKey(map, cats, c, r)))
+                if ((scope == null || scope[map.Index(c, r)]) && Cat(c, r) is Beach or Cliff or CliffEnd or River or Start or Mouth or Crossing && !SeenInVanilla(vanilla, map, cats, c, r))
                     unseen.Add([c, r]);
         if (unseen.Count > 0)
             add("pattern.unseen", TileMapFinding.Warning,

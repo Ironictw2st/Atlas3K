@@ -78,6 +78,8 @@ switch (command)
         break;
     case "parity":
         return ParityCheck(args.Skip(1).ToArray());
+    case "map-check":
+        return MapCheckCommands.Run(paths, args.Skip(1).ToArray());
     case "validate-tilemap":
         return ValidateTilemap(paths, args.Skip(1).ToArray());
     case var c when PropCommands.Names.Contains(c):
@@ -134,6 +136,10 @@ switch (command)
         Console.WriteLine("          entity-query [--type a,b] [--layer l] [--where ECX.f~v].. [--rect x0,z0,x1,z1] [--full] | entity-edit --ops <json>");
         Console.WriteLine("          entity-undo | entity-checkpoint <label> | entity-rollback <label> | entity-history   (generic Terry editing; --project <.terry>)");
         Console.WriteLine("          prefab-list [--filter s] | prefab-get <key>   the project database's prefab library (place/expand/make via entity-edit ops)");
+        Console.WriteLine("          tiles-logic [--hex map.hex] [--limit n]   where tile_map.png and map.hex disagree about sea, coast and rivers");
+        Console.WriteLine("          tiles-sync --from map.hex|picture [--at c,r | --rect c0,r0,c1,r1] [--only sea_land,shore,river] [--dry-run]   make them agree: repaint tile_map.png, or change map.hex (journaled)");
+        Console.WriteLine("          tiles-repair [--hex map.hex] [--dry-run] [--allow-river-changes]   repaint coast hexes until BOB has a tile for every hex (one journaled edit)");
+        Console.WriteLine("          map-check [map.hex] [--limit n] [--json] [--fix all|CODE,.. [--dry-run]] [--undo] [--intended CODE[:c,r];..] [--not-intended ..]   map.hex mistakes that crash the game or break the map (exit 1 on errors)");
         Console.WriteLine("          lake-build [--project .terry] [--assets dir] [--hex map.hex --bounds minx,miny,maxx] [--layer l] [--apply]   raised lakes: one flat water mesh each + shore shaping");
         Console.WriteLine("          sea-carve --at x,z [--radius r] [--depth d] [--apply]   sea inlet with banks above sea level: carve below 0 so sea water shows, drop its discs");
         Console.WriteLine("          terrain-scale --at x,z [--radius r] --factor f [--apply]   scale an island/land mass's heights above sea level (props follow)");

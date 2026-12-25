@@ -38,6 +38,7 @@ public static class StandardMenus
         window.Items.Add(Item("_Start page", () => StartWindow.ShowSingle(paths)));
         window.Items.Add(Item("Campaign _scene editor", () => new Scene.SceneWindow(paths).Show()));
         window.Items.Add(Item("Campaign _tile map", () => new CampaignTileWindow(paths).Show()));
+        window.Items.Add(Item("Map _check (map.hex)", () => new MapCheckWindow(paths).Show(), tooltip: "Find the mistakes in map.hex that crash the game or break the map, and repair them"));
         window.Items.Add(Item("Terrain _painter", () => new MainWindow(paths).Show()));
         window.Items.Add(Item("_Battle map (experimental)…", () =>
         {
@@ -52,10 +53,11 @@ public static class StandardMenus
         window.Items.Add(Item("Co_llaboration…", () => Collab.CollabWindow.ShowFor(owner, paths),
             tooltip: "Share this map: project repository (commit, pull, push, branches), GitHub pull requests and map pins, locks, change packages"));
         window.Items.Add(Item("Se_ttings…", () => OpenSettings(owner), tooltip: SettingsTip));
+        var always = window.Items.Count;
         window.SubmenuOpened += (_, _) =>
         {
             // the open windows, to switch between them
-            while (window.Items.Count > 8) window.Items.RemoveAt(8);
+            while (window.Items.Count > always) window.Items.RemoveAt(always);
             var open = Application.Current.Windows.OfType<Window>().Where(w => w.IsVisible && w.Owner is null && !string.IsNullOrEmpty(w.Title)).ToList();
             if (open.Count < 2) return;
             window.Items.Add(new Separator());

@@ -181,6 +181,20 @@ Open the tile map editor's **Errors** tab (F8). The Build window also offers *Sh
 On the command line, use `tiles-errors [--simulate] [--codes a,b] [--ops-out fixes.json]` and
 `tiles-fix [--codes a,b] [--dry-run]`.
 
+**Repair holes** repaints hexes until every hex it can fix gets a tile. It takes a few minutes; press the button again to stop.
+It leaves rivers alone unless you tick *Repair may change rivers*. On the command line, use
+`tiles-repair [--allow-river-changes]`. `tiles-logic` lists where the tile map and `map.hex` disagree.
+
+For a difference from `map.hex` (codes `logic.…`), choose which one is right: **Use map.hex** repaints the tile map,
+**Use picture** changes `map.hex`. On the command line, use `tiles-sync --from map.hex|picture [--at c,r]`.
+
+### Map check
+
+*Window > Map check* checks `map.hex` itself: regions, towns, roads, rivers and coasts. A repair is
+shown first and written when you press *Apply*; *Undo last repair* takes it back. *Mark as intended* takes out findings
+that are on purpose. Builds run this check too, as warnings. On the command line, use
+`map-check [map.hex] [--fix all|CODE,..] [--dry-run] [--undo] [--intended CODE:c,r]`.
+
 ## Command line
 
 `Atlas3K.Cli.exe` runs the same builder headless:

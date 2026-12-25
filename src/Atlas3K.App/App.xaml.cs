@@ -99,6 +99,21 @@ public partial class App : Application
                 });
             return;
         }
+        // --map-check [map.hex] [--map-check-shot <png>]: the map.hex check (with a shot: check, save a picture, then quit)
+        if (Flag("--map-check") >= 0)
+        {
+            var check = new MapCheckWindow(paths, Value(Flag("--map-check")) is { } hex && !hex.StartsWith("--") ? Path.GetFullPath(hex) : null);
+            MainWindow = check;
+            check.Show();
+            if (Value(Flag("--map-check-shot")) is { } checkShot)
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    try { await check.ShotAsync(Path.GetFullPath(checkShot)); }
+                    catch (Exception ex) { ErrorDialog.Log("Map check screenshot failed", ex); }
+                    Shutdown();
+                });
+            return;
+        }
         // --collab: the Collaboration window; --collab-shots <dir>: a PNG of each of its tabs, then quit
         if (Flag("--collab") >= 0 || Flag("--collab-shots") >= 0)
         {

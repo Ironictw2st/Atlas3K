@@ -132,4 +132,52 @@ public class TileErrorsTests
         foreach (var code in new[] { "layout.mesh_columns", "climate.size", "inputs.extents", "pattern.unseen", TileErrors.HoleCode })
             Assert.False(string.IsNullOrEmpty(TileErrors.AdviceFor(code)));
     }
+
+    [Fact]
+    public void CoastPatternsAreCheckedWithoutCasTileMap()
+    {
+        if (Db.Value is null) return;
+        Assert.NotEmpty(TileMapValidator.VanillaCoasts("no such file.png", Db.Value));
+        // one sea hex in the middle of plain land: no shore around it, and a lone cliff that CA's map never has
+        var map = Map((10, 10, "generic_sea"), (15, 15, "blockout_cliff"));
+        var found = TileMapValidator.CheckMap(map, Db.Value, vanillaTileMap: "no such file.png");
+        Assert.DoesNotContain(found, f => f.Code == "pattern.reference");
+        Assert.Contains(found, f => f.Code == "pattern.unseen" && f.AllHexes.Any(h => h[0] == 15 && h[1] == 15));
+    }
+
+    [Fact]
+    public void RepairClosesACoastHoleAndLeavesRiversAlone()
+    {
+        if (Db.Value is null) return;
+        // sea in the west with a clean cliff coast, broken by single beach hexes; a river inland
+        var hexes = new List<(int, int, string)>();
+        for (var r = 0; r < 24; r++)
+        {
+            for (var c = 0; c < 10; c++) hexes.Add((c, r, "generic_sea"));
+            hexes.Add((10, r, r is 11 or 13 ? "sea_coast" : "blockout_cliff"));
+            hexes.Add((18, r, r == 0 ? "river_start" : "river"));
+        }
+        var map = Map([.. hexes]);
+        var climate = new byte[map.Pixels.Length];
+        int Holes(HexTileMap m) => new TileMatchSimulator(Db.Value!).Run(m, climate).NoTileHexes(m).Count(h => h[0] is > 5 and < 15);
+        var before = Holes(map);
+        var result = new TileAutoRepair(map, Db.Value, climate, TileMapValidator.VanillaCoasts("no such file.png", Db.Value), TileAutoRepair.Locks(map, null)).Run();
+        Assert.True(before > 0);
+        Assert.Equal(0, Holes(HexTileMap.FromHexColours(map.Width, map.Height, result.Colours)));
+        Assert.Empty(result.RiverHexes);
+        var ops = TileAutoRepair.PaintOps(map, result.Changed, result.Colours);
+        Apply(map, ops);
+        Assert.Equal(result.Colours, map.HexColours());
+    }
+
+    [Fact]
+    public void RepairStopsWhenCancelled()
+    {
+        if (Db.Value is null) return;
+        var map = Map((10, 10, "blockout_cliff"));
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        var repair = new TileAutoRepair(map, Db.Value, new byte[map.Pixels.Length], [], TileAutoRepair.Locks(map, null)) { Cancel = stop.Token };
+        Assert.ThrowsAny<OperationCanceledException>(() => repair.Run());
+    }
 }

@@ -92,6 +92,8 @@ public sealed class CampaignTileView : FrameworkElement
         Invalidate();
     }
 
+    public bool IsOnScreen(int col, int row) => Map is not null && new Rect(RenderSize).Contains(HexToScreen(col, row));
+
     /// <summary>Hex under a tile-map pixel, or null for filler / outside.</summary>
     public (int Col, int Row)? HexAt(double px, double py)
     {

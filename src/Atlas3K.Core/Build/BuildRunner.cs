@@ -116,8 +116,28 @@ public sealed class BuildRunner
                 if (_project.Build.AcceptTileMap.Contains(f.Code)) notes.Add($"accepted tile map {f.Code}: {f.Message}");
                 else problems.Add($"tile map {f.Code}: {f.Message} (fix it, or accept the code in the build profile)");
         }
+        CheckLogicMap(notes);
         return (problems, 0);
     });
+
+    /// <summary>Map check on the kit's map.hex. Its findings never stop a build: a map can break a rule and still run.</summary>
+    private void CheckLogicMap(List<string> notes)
+    {
+        if (!File.Exists(Audit.MapHexEditor.KitPath(_paths))) return;
+        try
+        {
+            var file = new Audit.MapHexEditor(_paths);
+            var open = file.Check().Open;
+            foreach (var f in open.Where(f => f.Level == Audit.MapCheck.Level.Error))
+                notes.Add($"{WarningPrefix}map.hex {f.Code}: {f.Name} ({f.Count:N0}{(f.At.Count > 0 ? $", first at [{f.At[0].Cell % file.Map.W},{f.At[0].Cell / file.Map.W}]" : "")}). {f.Effect}");
+            var warnings = open.Count(f => f.Level == Audit.MapCheck.Level.Warning);
+            if (warnings > 0) notes.Add($"map.hex: {warnings} kinds of warning too (Window > Map check, or map-check)");
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            notes.Add($"{WarningPrefix}map.hex was not checked: {e.Message}");
+        }
+    }
 
     private bool Compile(IReadOnlyList<string>? steps)
     {

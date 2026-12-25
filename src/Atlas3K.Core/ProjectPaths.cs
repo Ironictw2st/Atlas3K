@@ -21,14 +21,27 @@ public sealed record ProjectPaths
     /// where the editor saves it.</summary>
     public Campaign.TileMapCheck.TileMapSource TileMap { get; init; } = Defaults.TileMap;
 
+    /// <summary>A compiled file of this map: the tool's own compiled folder first, else the kit's working_data (a new map
+    /// was never extracted from the game packs, so its compiled files are only there).</summary>
+    private string Compiled(string root, params string[] parts)
+    {
+        var rel = Path.Combine([root, .. parts]);
+        var own = Path.Combine(VanillaRoot, rel);
+        if (File.Exists(own)) return own;
+        var kit = Path.Combine(AkWorkingDir, rel);
+        return File.Exists(kit) ? kit : own;
+    }
+
+    private string CompiledTerrain(params string[] parts) => Compiled(Path.Combine("terrain", "campaigns", MapName), parts);
+
     public string TerrainDir => Path.Combine(VanillaRoot, "terrain", "campaigns", MapName);
     public string CampaignMapDir => Path.Combine(VanillaRoot, "campaign_maps", MapName);
-    public string HeightMapDds => Path.Combine(TerrainDir, "lf_height_map.dds");
-    public string SeaHeightMapDds => Path.Combine(TerrainDir, "lf_sea_height_map.dds");
-    public string GlobalPropsBin => Path.Combine(TerrainDir, "global_props.bin");
-    public string BlendDds => Path.Combine(TerrainDir, "global_map", "global_blend.dds");
-    public string TextureArraysXml => Path.Combine(TerrainDir, "global_map", "texture_arrays.xml");
-    public string TreeList => Path.Combine(CampaignMapDir, "display", "trees", "trees.campaign_tree_list");
+    public string HeightMapDds => CompiledTerrain("lf_height_map.dds");
+    public string SeaHeightMapDds => CompiledTerrain("lf_sea_height_map.dds");
+    public string GlobalPropsBin => CompiledTerrain("global_props.bin");
+    public string BlendDds => CompiledTerrain("global_map", "global_blend.dds");
+    public string TextureArraysXml => CompiledTerrain("global_map", "texture_arrays.xml");
+    public string TreeList => Compiled(Path.Combine("campaign_maps", MapName), "display", "trees", "trees.campaign_tree_list");
     public string TreeIdsTsv => Path.Combine(DbTsvRoot, "campaign_tree_ids_tables", "data__.tsv");
     public string TreeVariantsTsv => Path.Combine(DbTsvRoot, "campaign_tree_variants_tables", "data__.tsv");
     public string SeasonsTsv => Path.Combine(DbTsvRoot, "seasons_tables", "data__.tsv");

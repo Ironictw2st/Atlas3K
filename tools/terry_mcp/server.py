@@ -642,6 +642,85 @@ def preview_tiles(rect: list[int] | None = None, center: list[int] | None = None
     if show_issues: args.append("--issues")
     return _with_png(_tiles("tiles-preview", map_name, ak_root, tile_map, *args))
 
+@mcp.tool()
+def compare_map_hex(map_name: str = "3k_dlc07_main_map", limit: int = 40, tile_map: str | None = None,
+                    map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Where the picture (tile_map.png) and the logic map (map.hex) disagree, read-only: logic.water_cut / water_joined
+    (one water in one, two in the other), sea_land, shore (beach / cliff / plain land) and river. CA's map has none.
+    Some can be on purpose (raised lakes). sync_map_hex makes them agree. map_hex: another file than the kit's."""
+    return _tiles("tiles-logic", map_name, ak_root, tile_map, "--limit", str(limit), *(["--hex", map_hex] if map_hex else []))
+
+
+@mcp.tool()
+def sync_map_hex(source: str, at: list[int] | None = None, rect: list[int] | None = None, only: list[str] | None = None,
+                 dry_run: bool = True, map_name: str = "3k_dlc07_main_map", tile_map: str | None = None,
+                 map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Make the picture and map.hex agree where compare_map_hex lists differences. dry_run is ON by default.
+    source: "map.hex" repaints tile_map.png (undo: tile_undo; a large repaint opens holes, so run simulate_tiles after it);
+            "picture" changes map.hex (undo: map_check_undo; towns and bridges are skipped; map_check_worse lists rules
+            that got worse; pathfinding, map data, lookup and startpos have to be built again).
+    at [c, r]: only the differences touching that hex; rect [c0, r0, c1, r1]; neither: the whole map (ask the user first).
+    only: a subset of sea_land, shore, river, water_cut, water_joined."""
+    args = ["--from", source]
+    if at: args += ["--at", _csv(at)]
+    if rect: args += ["--rect", _csv(rect)]
+    if only: args += ["--only", ",".join(only)]
+    if map_hex: args += ["--hex", map_hex]
+    if dry_run: args.append("--dry-run")
+    return _tiles("tiles-sync", map_name, ak_root, tile_map, *args)
+
+
+@mcp.tool()
+def repair_tile_holes(dry_run: bool = True, allow_river_changes: bool = False, map_name: str = "3k_dlc07_main_map",
+                      tile_map: str | None = None, map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Repaint coast hexes until BOB's tile matching finds a tile for every hex (minutes on a large map; one journaled
+    edit, undo with tile_undo). dry_run is ON by default. Towns, roads and rivers stay; allow_river_changes also moves or
+    removes river hexes. It can move the coast: run compare_map_hex afterwards."""
+    args = ["--hex", map_hex] if map_hex else []
+    if allow_river_changes: args.append("--allow-river-changes")
+    if dry_run: args.append("--dry-run")
+    return _tiles("tiles-repair", map_name, ak_root, tile_map, *args)
+
+
+def _map_check(map_name: str | None, ak_root: str | None, map_hex: str | None, *args: str) -> dict:
+    result = _run(["map-check", *([map_hex] if map_hex else []), *_common(map_name, ak_root), "--json", *args], timeout=900)
+    if "result" not in result: return {"error": result.get("log") or result.get("stdout") or "map-check failed"}
+    return {**result["result"], **({"log": result["log"]} if "log" in result else {})}
+
+
+@mcp.tool()
+def map_check(map_name: str = "3k_dlc07_main_map", limit: int = 10, map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Check the logic map (map.hex) for 47 kinds of mistake that crash the game, stop a build or leave part of the map
+    unusable: regions, towns, roads, rivers, trade routes, climate, coast. Read-only. Each finding has code, level, count,
+    effect, how_to, can_fix, in_fix_all and up to `limit` hexes. Places the user marked as intended are left out and counted
+    in "intended"."""
+    return _map_check(map_name, ak_root, map_hex, "--limit", str(limit))
+
+
+@mcp.tool()
+def map_check_fix(codes: list[str], dry_run: bool = True, limit: int = 10, map_name: str = "3k_dlc07_main_map",
+                  map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Run map_check repairs on map.hex. codes: rule codes, or ["all"] for every repair with one sensible answer (rules with
+    places marked as intended are left alone). dry_run is ON by default: the result is the map after the repair, nothing is
+    written. Undo: map_check_undo. Afterwards pathfinding, map data, lookup and startpos have to be built again."""
+    return _map_check(map_name, ak_root, map_hex, "--limit", str(limit), "--fix", ",".join(codes), *(["--dry-run"] if dry_run else []))
+
+
+@mcp.tool()
+def map_check_intended(marks: list[str], intended: bool = True, map_name: str = "3k_dlc07_main_map",
+                       map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Mark findings as intended (or intended=False: put them back). marks: "D1:415,234" for one hex of a rule, "D1" for all
+    its present places. Only mark what the user says is on purpose."""
+    return _map_check(map_name, ak_root, map_hex, "--limit", "3", "--intended" if intended else "--not-intended", ";".join(marks))
+
+
+@mcp.tool()
+def map_check_undo(map_name: str = "3k_dlc07_main_map", map_hex: str | None = None, ak_root: str | None = None) -> dict:
+    """Undo the last change Atlas3K made to map.hex (a map_check_fix, or a sync_map_hex from the picture). Refuses when
+    another program changed the file since."""
+    return _map_check(map_name, ak_root, map_hex, "--limit", "0", "--undo")
+
+
 
 @mcp.tool()
 def tile_checkpoint(label: str, map_name: str = "3k_dlc07_main_map", tile_map: str | None = None,

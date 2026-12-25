@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **Map check** (*Window > Map check*, or `map-check`): checks `map.hex` for 47 kinds of problem, such as cut-off
+  regions, towns on water, broken roads and rivers.
+  - 24 repairs. The window lists and rings what a repair would change; nothing is written until *Apply*. Each repair can
+    be undone (`map-check --undo`).
+  - *Mark as intended* takes findings that are on purpose out of the check (`map-check --intended D1:415,234`).
+  - *Repair all* leaves out repairs that need your judgement: region order, closed-off land and coast redraws.
+- **Repair holes** in the tile map's *Errors* tab, or `tiles-repair`: repaints hexes until BOB's tile matching finds a
+  tile everywhere it can. Rivers are left alone unless you allow river changes. It can move coast hexes, so run
+  `tiles-logic` afterwards.
+- **Picture against map.hex** in the *Errors* tab, or `tiles-logic`: lists where `tile_map.png` and `map.hex` disagree
+  about sea, land, shore and rivers.
+  - *Use map.hex* repaints the tile map; *Use picture* changes `map.hex` (`tiles-sync --from map.hex|picture`). For one
+    spot, the ones on screen, or all listed. Both can be undone. A large repaint from `map.hex` usually opens holes.
+- The *Errors* tab can be filtered by type of error.
+- **Builds run Map check** in the *validate* step. Its findings are listed as warnings and never stop a build.
+- terry MCP tools: `map_check`, `map_check_fix`, `map_check_intended`, `map_check_undo`, `compare_map_hex`,
+  `sync_map_hex` and `repair_tile_holes`.
+- Hole search is much faster.
+- Fewer false tile-map errors: unknown patterns are reported only at or next to real holes once holes have been
+  searched, and borders off the map edge no longer count.
+- The tile-map check works without CA's own tile map in the kit, using a built-in list of CA's patterns.
+- Map audit no longer reports townless wasteland regions, or port towns on beach hexes.
+- Compiled map files are also found in the kit's `working_data` folder.
+
 ## 0.1.0-alpha.7 (2026-12-11)
 
 - **Fix: coasts and river beds raised on cliffs after a native build of the vanilla map.**

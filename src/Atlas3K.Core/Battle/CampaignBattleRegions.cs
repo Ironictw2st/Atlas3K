@@ -203,8 +203,6 @@ public sealed class RegionBattleAnalyzer(
             issues.Add($"settlement hex {s.X},{s.Y} is outside the {map.Width}x{map.Height} battle grid");
             return new RegionBattleStatus(s, name, isNew, null, suggested, null, null, RegionBattleState.OffGrid, issues);
         }
-        if (!map.IsLand(s.X, cy)) issues.Add("the settlement cell is not land on the battle grid");
-
         var std = CatchmentOps.Covering(map, BattleLocations.Standard, s.X, cy);
         var unf = CatchmentOps.Covering(map, BattleLocations.Unfortified, s.X, cy);
         if (std is null && unf is null)
@@ -214,6 +212,8 @@ public sealed class RegionBattleAnalyzer(
                 issues.Add($"gate battle ({gate.Name})");
                 return new RegionBattleStatus(s, name, isNew, RegionKind.Vanilla, suggested, null, null, RegionBattleState.Ok, issues);
             }
+            // only a town no area covers needs the land flag (field battles): CA's towns have it off on 169 of 201
+            if (!map.IsLand(s.X, cy)) issues.Add("the settlement cell is not land on the battle grid");
             return new RegionBattleStatus(s, name, isNew, null, suggested, null, null, RegionBattleState.NoCatchment, issues);
         }
         if (unf is null)

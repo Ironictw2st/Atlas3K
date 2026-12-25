@@ -64,6 +64,11 @@ public sealed class TileMatchSimulator
         public string Variation0 = "";
         public (int Set, int Lx, int Ly, int Tx, int Ty)[] LinkEntries = [];   // EDITOR_TILE_MAP this+0x68
         public bool[] MatchesGroup = [];  // TILE_PLACEMENT_GROUPS::matches(group, variation(0))
+        // per rotation (0-3): the covered sub-tiles (unmasked: all, masked: the valid ones) in row order, north row
+        // first, as offsets from the origin; the links' and targets' points the same way
+        public int[][] Dx = [], Dy = [];
+        public int[][] LinkDx = [], LinkDy = [], TargetDx = [], TargetDy = [];
+        public int[] LinkAs = [];         // per link: index of the link set's link_as set, Invalid if none
 
         public bool SubtileValid(int col, int row)
         {
@@ -114,6 +119,8 @@ public sealed class TileMatchSimulator
     private readonly Dictionary<string, int> _setByName;
     private readonly int[] _alsoPlace;    // set → also_place set index, -1 none
     private readonly int _setCount;
+    private readonly int[] _linkAsId;     // set → id of its link_as name (equal ids = equal names)
+    private readonly bool[] _matchesLinkAs;   // [group * set count + set]: MatchesLinkAs
 
     public IReadOnlyList<string> Messages => _messages;
     public Action<string>? Log { get; init; }
@@ -152,6 +159,13 @@ public sealed class TileMatchSimulator
             for (var g = 0; g < _groups.Length; g++)
                 t.MatchesGroup[g] = _groups[g].Sets.Contains(t.Set) || _groups[g].VariationKeys.Contains(VariationKey(t.Source, 0));
         }
+
+        var linkAsIds = new Dictionary<string, int>(StringComparer.Ordinal);
+        _linkAsId = _setLinkAs.Select(name => linkAsIds.TryGetValue(name, out var id) ? id : linkAsIds[name] = linkAsIds.Count).ToArray();
+        _matchesLinkAs = new bool[_groups.Length * _setCount];
+        for (var g = 0; g < _groups.Length; g++)
+            for (var s = 0; s < _setCount; s++)
+                _matchesLinkAs[g * _setCount + s] = MatchesLinkAs(g, s);
     }
 
     private int SetIndex(string name) => _setByName.TryGetValue(name, out var i) ? i : Invalid;
@@ -171,6 +185,26 @@ public sealed class TileMatchSimulator
         for (var r = 0; r < tile.H; r++)
             for (var c = 0; c < tile.W; c++)
                 if (tile.SubtileValid(c, r)) tile.ValidCount++;
+
+        tile.Dx = new int[4][]; tile.Dy = new int[4][];
+        tile.LinkDx = new int[4][]; tile.LinkDy = new int[4][];
+        tile.TargetDx = new int[4][]; tile.TargetDy = new int[4][];
+        for (var rot = 0; rot < 4; rot++)
+        {
+            var cells = new List<(int, int)>();
+            for (var row = 0; row < tile.H; row++)
+                for (var col = 0; col < tile.W; col++)
+                    if (!tile.Masked || tile.SubtileValid(col, row)) cells.Add(Rotate(tile.W, tile.H, rot, col, tile.H - row - 1));
+            tile.Dx[rot] = cells.Select(c => c.Item1).ToArray();
+            tile.Dy[rot] = cells.Select(c => c.Item2).ToArray();
+            var links = tile.Links.Select(l => Rotate(tile.W, tile.H, rot, l.X, tile.H - l.Y - 1)).ToArray();
+            tile.LinkDx[rot] = links.Select(c => c.X).ToArray();
+            tile.LinkDy[rot] = links.Select(c => c.Y).ToArray();
+            var targets = tile.Targets.Select(x => Rotate(tile.W, tile.H, rot, x.X, tile.H - x.Y - 1)).ToArray();
+            tile.TargetDx[rot] = targets.Select(c => c.X).ToArray();
+            tile.TargetDy[rot] = targets.Select(c => c.Y).ToArray();
+        }
+        tile.LinkAs = tile.Links.Select(l => l.Set >= 0 ? SetIndex(_setLinkAs[l.Set]) : Invalid).ToArray();
         return tile;
     }
 
@@ -294,26 +328,28 @@ public sealed class TileMatchSimulator
     private int[] _layer1 = [];           // per point: placed tile index + 1 (0 = empty)
     private bool[] _layer2 = [];
     private (int MinX, int MinY, int MaxX, int MaxY)[] _box = [];
-    private readonly Dictionary<int, LinkState> _links = new();
+    // the link map, per point: set flags (bit = link_as set, bit set count = "linked"), and for the few points that
+    // are link targets, up to 4 link points per set ((0, 0) = empty slot)
+    private ulong[] _linkFlags = [];
+    private readonly Dictionary<int, Dictionary<int, (int X, int Y)[]>> _linkPoints = new();
     private Xoroshiro _rng;
     private readonly List<SimulatedTile> _placed = [];
+    private int _placedLayer1;
+    private int[][] _pointsOf = [];       // per group: its points on this map, in scan order
+    private int[] _stamps = [];           // per point: the last CollectOrigins call that added it
+    private int _stamp;
+    private readonly Tile[]?[] _passTiles = new Tile[]?[6];   // SelectTiles per pass (depends on the database only)
     private readonly Dictionary<(int Group, int Tile), List<int>> _matching = new();
 
-    private sealed class LinkState
+    private static bool HasLink(ulong flags, int id) => (flags >> id & 1) != 0;
+
+    private void AddLinkPoint(int p, int id, (int X, int Y) point)
     {
-        public ulong Flags;
-        public Dictionary<int, (int X, int Y)[]>? Points;
-        public bool Empty => Flags == 0;
-        public bool Has(int id) => (Flags >> id & 1) != 0;
-        public void Set(int id) => Flags |= 1UL << id;
-        public void Add(int id, (int X, int Y) p)
-        {
-            Set(id);
-            Points ??= new();
-            if (!Points.TryGetValue(id, out var pts)) Points[id] = pts = new (int, int)[4];
-            for (var i = 0; i < 4; i++)
-                if (pts[i] == (0, 0)) { pts[i] = p; return; }
-        }
+        _linkFlags[p] |= 1UL << id;
+        if (!_linkPoints.TryGetValue(p, out var points)) _linkPoints[p] = points = new();
+        if (!points.TryGetValue(id, out var pts)) points[id] = pts = new (int, int)[4];
+        for (var i = 0; i < 4; i++)
+            if (pts[i] == (0, 0)) { pts[i] = point; return; }
     }
 
     private struct Xoroshiro(ulong s0, ulong s1)
@@ -383,8 +419,13 @@ public sealed class TileMatchSimulator
             }
         _layer1 = new int[n];
         _layer2 = new bool[n];
-        _links.Clear();
+        _linkFlags = new ulong[n];
+        _linkPoints.Clear();
         _placed.Clear();
+        _placedLayer1 = 0;
+        _pointsOf = PointsByGroup();
+        _stamps = new int[n];
+        _stamp = 0;
         _rng = Xoroshiro.Seed(0x12344332, 0x12344332);
         ScanTileAreas();
         AddExplicitTiles();
@@ -455,14 +496,26 @@ public sealed class TileMatchSimulator
                 if (px < 0 || py < 0 || px >= _w || py >= _h) { sb.AppendLine($"    link {_db.TileSets[l.Set].Name} eq={l.EqualsTest} at {px},{py}: off map"); continue; }
                 var q = P(px, py);
                 var s = l.Set >= 0 ? SetIndex(_setLinkAs[l.Set]) : Invalid;
-                _links.TryGetValue(q, out var st);
+                var st = _linkFlags[q];
                 var placed = _layer1[q];
                 sb.AppendLine($"    link {(l.Set >= 0 ? _db.TileSets[l.Set].Name : "?")}->{(s >= 0 ? _setLinkAs[s] : "?")} eq={l.EqualsTest} at {px},{py}: group {_group[q]} " +
                               $"matchesLinkAs={(s >= 0 && _group[q] != Invalid ? MatchesLinkAs(_group[q], s) : false)} placed={(placed > 0 ? _tiles[placed - 1].Source.File : "-")} " +
-                              $"state={(st == null ? "none" : st.Flags.ToString("x"))} has={(st != null && s >= 0 && st.Has(s))}");
+                              $"state={(st == 0 ? "none" : st.ToString("x"))} has={(s >= 0 && HasLink(st, s))}");
             }
         }
         return sb.ToString();
+    }
+
+    private int[][] PointsByGroup()
+    {
+        var count = new int[_groups.Length];
+        foreach (var g in _group)
+            if (g != Invalid) count[g]++;
+        var points = count.Select(c => new int[c]).ToArray();
+        Array.Clear(count);
+        for (var p = 0; p < _group.Length; p++)
+            if (_group[p] is var g && g != Invalid) points[g][count[g]++] = p;
+        return points;
     }
 
     /// <summary>scan_tile_areas: per tile set, the bounds (±128 points) of the points whose group stands for it.</summary>
@@ -530,53 +583,138 @@ public sealed class TileMatchSimulator
 
     private int Scan(int pass, ref int failed)
     {
-        var list = SelectTiles(pass);
+        var list = _passTiles[pass] ??= SelectTiles(pass);
         if (list.Length == 0) return 0;
         var placed = 0;
         if (pass == 0)
         {
+            var origins = new List<int>();
             for (var i = 0; i < list.Length; i++)
             {
                 var t = list[i];
-                var last = i == list.Length - 1;
                 Cancel.ThrowIfCancellationRequested();
-                for (var y = 0; y < _h; y++)
-                    for (var x = 0; x < _w; x++)
+                origins.Clear();
+                CollectOrigins(t, 0, _h, origins);
+                origins.Sort();
+                if (i < list.Length - 1)
+                {
+                    foreach (var p in origins)
+                        if (TryFinal(t, p % _w, p / _w)) placed++;
+                    continue;
+                }
+                // the last tile also counts the points in its box still without a tile
+                if (t.Set < 0) continue;
+                var b = _box[t.Set];
+                var next = 0;
+                for (var y = Math.Max(0, b.MinY); y <= Math.Min(_h - 1, b.MaxY); y++)
+                    for (var x = Math.Max(0, b.MinX); x <= Math.Min(_w - 1, b.MaxX); x++)
                     {
                         var p = P(x, y);
-                        if (!t.Masked && _layer1[p] != 0 && AlsoPlace(t) < 0) continue;
-                        if (!InBox(t, x, y)) continue;
-                        int climate = _climate[p];
-                        if (TestFinalPosition(t, x, y, out var rot, ref climate, out var group))
-                        {
-                            PlaceChosen(t, x, y, rot, climate, group);
-                            placed++;
-                        }
-                        if (last && _group[p] != Invalid && _layer1[p] == 0 && !_layer2[p]) failed++;
+                        while (next < origins.Count && origins[next] < p) next++;
+                        if (next < origins.Count && origins[next] == p && TryFinal(t, x, y)) placed++;
+                        if (_group[p] != Invalid && _layer1[p] == 0 && !_layer2[p]) failed++;
                     }
             }
             return placed;
         }
-        for (var y = 0; y < _h; y++)
+
+        // bands of rows (bounds the memory on any map size): the tiles worth testing at each point, in list order, as
+        // chains (head per point, next per entry; entry 0 = end)
+        const int band = 64;
+        var head = new int[band * _w];
+        var chain = new List<(int Tile, int Next)>();
+        var found = new List<int>();
+        for (var by = 0; by < _h; by += band)
         {
-            Cancel.ThrowIfCancellationRequested();
-            for (var x = 0; x < _w; x++)
+            var end = Math.Min(_h, by + band);
+            var first = P(0, by);
+            Array.Clear(head);
+            chain.Clear();
+            chain.Add(default);
+            for (var i = list.Length - 1; i >= 0; i--)
             {
-                var p = P(x, y);
-                int climate = _climate[p];
-                foreach (var t in list)
+                Cancel.ThrowIfCancellationRequested();
+                found.Clear();
+                CollectOrigins(list[i], by, end, found);
+                foreach (var p in found)
                 {
-                    if (!(pass == 3 || t.Masked || !Occupied(t, p))) continue;
-                    if (!InBox(t, x, y)) continue;
-                    if (!TestFinalPosition(t, x, y, out var rot, ref climate, out var group)) continue;
-                    if (IsCampaign && pass == 3 && t.W == 2 && t.H == 2 && TwoHighStripBeside(x, y)) continue;
-                    PlaceChosen(t, x, y, rot, climate, group);
-                    placed++;
-                    if (pass == 5) break;
+                    chain.Add((i, head[p - first]));
+                    head[p - first] = chain.Count - 1;
+                }
+            }
+            for (var y = by; y < end; y++)
+            {
+                Cancel.ThrowIfCancellationRequested();
+                for (var x = 0; x < _w; x++)
+                {
+                    var p = P(x, y);
+                    int climate = _climate[p];
+                    for (var e = head[p - first]; e != 0; e = chain[e].Next)
+                    {
+                        var t = list[chain[e].Tile];
+                        if (!(pass == 3 || t.Masked || !Occupied(t, p))) continue;
+                        if (!InBox(t, x, y)) continue;
+                        if (!TestFinalPosition(t, x, y, out var rot, ref climate, out var group)) continue;
+                        if (IsCampaign && pass == 3 && t.W == 2 && t.H == 2 && TwoHighStripBeside(x, y)) continue;
+                        PlaceChosen(t, x, y, rot, climate, group);
+                        placed++;
+                        if (pass == 5) break;
+                    }
                 }
             }
         }
         return placed;
+    }
+
+    /// <summary>Adds the origins in rows [y0, y1) where the tile could go now, each once, in no particular order: for some
+    /// rotation its first sub-tile is on a free point of a group it matches. At every other origin
+    /// <see cref="TestFinalPosition"/> fails on that sub-tile without drawing a number, and points only ever get
+    /// occupied, so leaving those out does not change the run.</summary>
+    private void CollectOrigins(Tile t, int y0, int y1, List<int> origins)
+    {
+        if (t.ValidCount == 0)
+        {
+            // no sub-tile to fail on: every point is an origin
+            for (var p = P(0, y0); p < P(0, y1); p++) origins.Add(p);
+            return;
+        }
+        _stamp++;
+        var also = AlsoPlace(t) >= 0;
+        // every rotation of an unmasked tile covers its origin, which TestFinalPosition checks first
+        for (var r = 0; r < (t.Masked ? 4 : 1); r++)
+        {
+            int dx = t.Masked ? t.Dx[r][0] : 0, dy = t.Masked ? t.Dy[r][0] : 0;
+            int from = P(0, Math.Clamp(y0 + dy, 0, _h)), to = P(0, Math.Clamp(y1 + dy, 0, _h));
+            for (var g = 0; g < _pointsOf.Length; g++)
+            {
+                var points = _pointsOf[g];
+                if (points.Length == 0 || !t.MatchesGroup[g]) continue;
+                var k = Array.BinarySearch(points, from);
+                for (k = k < 0 ? ~k : k; k < points.Length && points[k] < to; k++)
+                {
+                    var q = points[k];
+                    if (also ? _layer2[q] : _layer1[q] != 0) continue;
+                    var x = q % _w - dx;
+                    if ((uint)x >= (uint)_w) continue;
+                    var p = P(x, q / _w - dy);
+                    if (_stamps[p] == _stamp) continue;
+                    _stamps[p] = _stamp;
+                    origins.Add(p);
+                }
+            }
+        }
+    }
+
+    /// <summary>Pass 0 at one point: the scan's checks, then test and place.</summary>
+    private bool TryFinal(Tile t, int x, int y)
+    {
+        var p = P(x, y);
+        if (!t.Masked && _layer1[p] != 0 && AlsoPlace(t) < 0) return false;
+        if (!InBox(t, x, y)) return false;
+        int climate = _climate[p];
+        if (!TestFinalPosition(t, x, y, out var rot, ref climate, out var group)) return false;
+        PlaceChosen(t, x, y, rot, climate, group);
+        return true;
     }
 
     /// <summary>The campaign junction-pass rule for 2×2 tiles: skip when the column left (x-1) or right (x+2)
@@ -627,26 +765,23 @@ public sealed class TileMatchSimulator
     private bool PlaceTile(Tile t, int x, int y, int rot, int climate, int layer)
     {
         var anchor = -1;
-        for (var row = 0; row < t.H; row++)
-            for (var col = 0; col < t.W; col++)
+        int[] dxs = t.Dx[rot], dys = t.Dy[rot];
+        for (var k = 0; k < dxs.Length; k++)
+        {
+            int px = x + dxs[k], py = y + dys[k];
+            if (py >= _h || py < 0) continue;
+            if (px < 0 || px >= _w) continue;
+            var p = P(px, py);
+            if (layer == 1 ? _layer1[p] != 0 : _layer2[p]) return false;
+            if (anchor < 0)
             {
-                if (t.Masked && !t.SubtileValid(col, row)) continue;
-                var (rx, ry) = Rotate(t.W, t.H, rot, col, t.H - row - 1);
-                int px = x + rx, py = y + ry;
-                if (py >= _h || py < 0) continue;
-                if (anchor >= 0 && (px >= _w || px < 0)) continue;
-                if (px < 0 || px >= _w) continue;
-                var p = P(px, py);
-                if (layer == 1 ? _layer1[p] != 0 : _layer2[p]) return false;
-                if (anchor < 0)
-                {
-                    anchor = p;
-                    _placed.Add(new SimulatedTile(t.Variation0, x, y, RotationCode(rot), climate, layer, px, py));
-                    if (layer == 1 && StopAfterPlacements >= 0 && _placed.Count(q => q.Layer == 1) > StopAfterPlacements) throw new StopRun();
-                }
-                if (layer == 1) _layer1[p] = t.Index + 1;
-                else _layer2[p] = true;
+                anchor = p;
+                _placed.Add(new SimulatedTile(t.Variation0, x, y, RotationCode(rot), climate, layer, px, py));
+                if (layer == 1 && StopAfterPlacements >= 0 && ++_placedLayer1 > StopAfterPlacements) throw new StopRun();
             }
+            if (layer == 1) _layer1[p] = t.Index + 1;
+            else _layer2[p] = true;
+        }
         return true;
     }
 
@@ -666,13 +801,8 @@ public sealed class TileMatchSimulator
             }
             if (u.W == 1 && u.H == 1)
             {
-                for (var row = 0; row < t.H; row++)
-                    for (var col = 0; col < t.W; col++)
-                    {
-                        if (!t.SubtileValid(col, row)) continue;
-                        var (rx, ry) = Rotate(t.W, t.H, rot, col, t.H - row - 1);
-                        if (!PlaceTile(u, x + rx, y + ry, 0, climate, 2)) return;
-                    }
+                for (var k = 0; k < t.Dx[rot].Length; k++)
+                    if (!PlaceTile(u, x + t.Dx[rot][k], y + t.Dy[rot][k], 0, climate, 2)) return;
                 return;
             }
         }
@@ -722,22 +852,20 @@ public sealed class TileMatchSimulator
     {
         var seen = Invalid;
         var also = AlsoPlace(t) >= 0;
-        for (var row = 0; row < t.H; row++)
-            for (var col = 0; col < t.W; col++)
-            {
-                if (t.Masked && !t.SubtileValid(col, row)) continue;
-                var (rx, ry) = Rotate(t.W, t.H, rot, col, t.H - row - 1);
-                int px = x + rx, py = y + ry;
-                if ((uint)px >= (uint)_w || (uint)py >= (uint)_h) return false;
-                var p = P(px, py);
-                if (anchor < 0) anchor = p;
-                var g = _group[p];
-                if (g == Invalid || !t.MatchesGroup[g]) return false;
-                if (seen != Invalid && seen != g) return false;
-                if (also ? _layer2[p] : _layer1[p] != 0) return false;
-                groupOut = g;
-                seen = g;
-            }
+        int[] dxs = t.Dx[rot], dys = t.Dy[rot];
+        for (var k = 0; k < dxs.Length; k++)
+        {
+            int px = x + dxs[k], py = y + dys[k];
+            if ((uint)px >= (uint)_w || (uint)py >= (uint)_h) return false;
+            var p = P(px, py);
+            if (anchor < 0) anchor = p;
+            var g = _group[p];
+            if (g == Invalid || !t.MatchesGroup[g]) return false;
+            if (seen != Invalid && seen != g) return false;
+            if (also ? _layer2[p] : _layer1[p] != 0) return false;
+            groupOut = g;
+            seen = g;
+        }
         return true;
     }
 
@@ -745,47 +873,38 @@ public sealed class TileMatchSimulator
     /// checked against the link map) or must not (TLT_NOT_EQUALS). Off-map links are ignored.</summary>
     private bool LinksMatch(Tile t, int x, int y, int rot)
     {
-        foreach (var l in t.Links)
+        int[] ldx = t.LinkDx[rot], ldy = t.LinkDy[rot];
+        for (var i = 0; i < t.Links.Length; i++)
         {
-            var (rx, ry) = Rotate(t.W, t.H, rot, l.X, t.H - l.Y - 1);
-            int px = x + rx, py = y + ry;
+            int px = x + ldx[i], py = y + ldy[i];
             if (px < 0 || py < 0 || px >= _w || py >= _h) continue;     // no transition tile sets on campaign
             var p = P(px, py);
             var g = _group[p];
-            var s = l.Set >= 0 ? SetIndex(_setLinkAs[l.Set]) : Invalid;
+            var s = t.LinkAs[i];
             if (g == Invalid || s == Invalid) return false;
             bool eq;
             var placed = _layer1[p];
-            if (placed == 0) eq = MatchesLinkAs(g, s);
-            else eq = _setLinkAs[s] == _setLinkAs[_tiles[placed - 1].Set];
-            _links.TryGetValue(p, out var state);
-            if (l.EqualsTest)
+            if (placed == 0) eq = _matchesLinkAs[g * _setCount + s];
+            else eq = _linkAsId[s] == _linkAsId[_tiles[placed - 1].Set];
+            var state = _linkFlags[p];
+            if (t.Links[i].EqualsTest)
             {
-                if (eq && (state == null || state.Empty)) continue;
-                if (state == null || !state.Has(s)) return false;
-                var pts = state.Points?.GetValueOrDefault(s);
+                if (eq && state == 0) continue;
+                if (!HasLink(state, s)) return false;
+                var pts = _linkPoints.TryGetValue(p, out var points) ? points.GetValueOrDefault(s) : null;
                 if (pts == null || pts.All(q => q == (0, 0))) continue;
                 var found = false;
                 foreach (var q in pts)
                 {
                     if (q == (0, 0)) continue;
-                    foreach (var target in t.Targets)
-                    {
-                        var (tx, ty) = Rotate(t.W, t.H, rot, target.X, t.H - target.Y - 1);
-                        if (x + tx == q.X && y + ty == q.Y) { found = true; break; }
-                    }
+                    for (var j = 0; j < t.Targets.Length; j++)
+                        if (x + t.TargetDx[rot][j] == q.X && y + t.TargetDy[rot][j] == q.Y) { found = true; break; }
                 }
                 if (!found) return false;
             }
             else if (eq) return false;
         }
         return true;
-    }
-
-    private LinkState State(int p)
-    {
-        if (!_links.TryGetValue(p, out var s)) _links[p] = s = new LinkState();
-        return s;
     }
 
     /// <summary>add_tile_to_link_map: a tile without targets marks its sub-tiles with its link_as set; a tile with
@@ -799,31 +918,23 @@ public sealed class TileMatchSimulator
                      : t.Set >= 0 ? _setLinkAs[t.Set] : "";
             var s = SetIndex(name);
             if (s < 0) { _messages.Add($"Failed to find tile set {name} to link to {t.Source.Name}"); return; }
-            for (var row = 0; row < t.H; row++)
-                for (var col = 0; col < t.W; col++)
-                {
-                    if (!t.SubtileValid(col, row)) continue;
-                    var (rx, ry) = Rotate(t.W, t.H, rot, col, t.H - row - 1);
-                    var p = P(x + rx, y + ry);
-                    var g = _group[p];
-                    if (g != Invalid && t.MatchesGroup[g]) State(p).Set(s);
-                }
+            for (var k = 0; k < t.Dx[rot].Length; k++)
+            {
+                var p = P(x + t.Dx[rot][k], y + t.Dy[rot][k]);
+                var g = _group[p];
+                if (g != Invalid && t.MatchesGroup[g]) _linkFlags[p] |= 1UL << s;
+            }
             return;
         }
-        for (var row = 0; row < t.H; row++)
-            for (var col = 0; col < t.W; col++)
-            {
-                if (!t.SubtileValid(col, row)) continue;
-                var (rx, ry) = Rotate(t.W, t.H, rot, col, t.H - row - 1);
-                State(P(x + rx, y + ry)).Set(_setCount);
-            }
+        for (var k = 0; k < t.Dx[rot].Length; k++)
+            _linkFlags[P(x + t.Dx[rot][k], y + t.Dy[rot][k])] |= 1UL << _setCount;
         foreach (var e in t.LinkEntries)
         {
             var (tx, ty) = Rotate(t.W, t.H, rot, e.Tx, e.Ty);
             var (lx, ly) = Rotate(t.W, t.H, rot, e.Lx, e.Ly);
             int cx = x + tx, cy = y + ty;
             if ((uint)cx >= (uint)_w || (uint)cy >= (uint)_h) continue;
-            State(P(cx, cy)).Add(e.Set, (x + lx, y + ly));
+            AddLinkPoint(P(cx, cy), e.Set, (x + lx, y + ly));
         }
     }
 }

@@ -354,10 +354,14 @@ public sealed class MapAudit
     {
         var hex = _hex!.Hex;
         var slot0 = new Dictionary<int, List<(int C, int R)>>();
+        var walkable = new HashSet<int>();
+        var ports = new HashSet<int>();
         for (var r = 0; r < hex.Height; r++)
             for (var c = 0; c < hex.Width; c++)
             {
                 var i = hex.RegionIndexAt(c, r);
+                if (i >= 0 && hex.TerrainAt(c, r) == LogicMap.Land && !hex.ImpassableAt(c, r)) walkable.Add(i);
+                if (i >= 0 && hex.SlotAt(c, r) == LogicMap.PortSlot) ports.Add(i);
                 if (hex.SlotAt(c, r) == 0 && i >= 0)
                 {
                     if (!slot0.TryGetValue(i, out var l)) slot0[i] = l = [];
@@ -377,10 +381,13 @@ public sealed class MapAudit
             if (name.Contains("non_playable")) continue;
             if (!slot0.TryGetValue(i, out var hexes))
             {
+                if (!walkable.Contains(i)) continue;     // wasteland: no town by design, as CA's non-playable region
                 Findings.Add(new AuditFinding("city", Warning, name, name, name, null, 0, 0, 0, "region has no main settlement slot"));
                 continue;
             }
-            var bad = hexes.Where(h => hex.TerrainAt(h.C, h.R) != 0 || hex.ImpassableAt(h.C, h.R)).ToList();
+            // a port town's hexes may lie on the beach (CA's map has 81 such hexes, all in towns with a port)
+            var bad = hexes.Where(h => hex.ImpassableAt(h.C, h.R)
+                || hex.TerrainAt(h.C, h.R) is not LogicMap.Land and var t && !(t == LogicMap.Beach && ports.Contains(i))).ToList();
             if (bad.Count > 0)
             {
                 // Vanilla ports have a few settlement hexes on the coast: warn only when most of the town is off plain land.

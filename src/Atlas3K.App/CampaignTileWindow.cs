@@ -76,7 +76,7 @@ public sealed partial class CampaignTileWindow : Window
         _view.HoverChanged += Hover;
         _view.Reference = ReferenceImage.For(paths.MapName);
         _view.Reference.Changed += _view.InvalidateVisual;
-        Closed += (_, _) => _view.Reference.Changed -= _view.InvalidateVisual;
+        Closed += (_, _) => { _view.Reference.Changed -= _view.InvalidateVisual; _repairCancel?.Cancel(); };
         _view.HexDown += HexDown;
         _view.HexDrag += HexDrag;
         _view.HexUp += HexUp;
@@ -387,6 +387,7 @@ public sealed partial class CampaignTileWindow : Window
     private void Push(Stroke stroke)
     {
         _strokes.Add(stroke);
+        _holesOld = true;
         foreach (var h in stroke.Old.Keys) UpdatePending(h);
         Validate();
         if (_errorMode) FindErrors();
@@ -397,6 +398,7 @@ public sealed partial class CampaignTileWindow : Window
         if (_strokes.Count == 0) return;
         var s = _strokes[^1];
         _strokes.RemoveAt(_strokes.Count - 1);
+        _holesOld = true;
         foreach (var (h, px) in s.Old) { Restore(h, px); UpdatePending(h); }
         Validate();
         if (_errorMode) FindErrors();
@@ -524,6 +526,7 @@ public sealed partial class CampaignTileWindow : Window
     {
         if (_editor == null || _map == null || _simRunning) return;
         _simRunning = true;
+        _holesOld = false;
         var map = new HexTileMap(_map.PixelWidth, _map.PixelHeight, (uint[])_map.Pixels.Clone());
         var pending = _pending.ToList();
         _status.Text = "Simulating BOB Tilemap on the whole map (1-3 min)... you can keep editing; results are for the map as it was now.";

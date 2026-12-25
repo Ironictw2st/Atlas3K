@@ -48,6 +48,11 @@ public static class TileErrors
         "palette.unused_set" => "Use a tile set CA's map uses (its tiles are tested).",
         "pattern.unseen" => "Reshape the coast / river here to a layout CA's map uses (often one hex of sea, coast or river).",
         HoleCode => "Simplify the shapes here: BOB has no tile for this spot (smooth the coast, straighten the river or road).",
+        TileLogicCheck.Cut => "Paint sea where map.hex has it, or cut the water in map.hex too: ships would sail over this land.",
+        TileLogicCheck.Joined => "Paint the land map.hex has between the two waters, or join them in map.hex too.",
+        TileLogicCheck.SeaLand => "Make the picture and map.hex agree here: change whichever is wrong.",
+        TileLogicCheck.Shore => "Make the picture and map.hex agree here: ships land on a beach, not on a cliff.",
+        TileLogicCheck.River => "Make the picture and map.hex agree here: armies are stopped by map.hex's river, not by the painted one.",
         "layout.mesh_columns" => "Pad the map width to a multiple of 4 hexes, or accept layout.mesh_columns in the build profile.",
         "layout.size" => "The image must be 2W x (2H+1) pixels for a W x H hex grid.",
         "layout.filler" => "Make the filler pixels black (top row of even columns, bottom row of odd columns).",
@@ -162,7 +167,7 @@ public static class TileErrors
             _setOf = PlacementColours(db);
             Colours = map.HexColours();
             _cats = Categories(map, Colours, _setOf);
-            _vanillaSets = LoadVanilla(vanillaTileMap ?? DefaultVanillaTileMap(new ProjectPaths()), db)?.Sets ?? db.TileSets.Select(s => s.Name).ToHashSet();
+            _vanillaSets = LoadVanilla(vanillaTileMap ?? DefaultVanillaTileMap(new ProjectPaths()), db).Sets;
         }
 
         private int W => _map.Width;

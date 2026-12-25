@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Atlas3K.Core;
+using Atlas3K.Core.Audit;
 using Atlas3K.Core.Campaign.TileMapCheck;
 using Atlas3K.Formats.Maps;
 
@@ -16,6 +17,7 @@ static class TileCommands
     [
         "tiles-info", "tiles-get", "tiles-edit", "tiles-validate", "tiles-preview", "tiles-undo", "tiles-checkpoint",
         "tiles-rollback", "tiles-history", "tiles-replay", "tiles-holes", "tiles-simulate", "tiles-errors", "tiles-fix",
+        "tiles-logic", "tiles-sync", "tiles-repair",
     ];
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -44,6 +46,9 @@ static class TileCommands
                 "tiles-simulate" => Simulate(editor, args),
                 "tiles-errors" => Errors(editor, paths, args),
                 "tiles-fix" => Fix(editor, paths, args),
+                "tiles-logic" => Logic(editor, paths, args),
+                "tiles-sync" => Sync(editor, paths, args),
+                "tiles-repair" => Repair(editor, paths, args),
                 _ => throw new ArgumentException($"unknown command {command}"),
             };
             Console.WriteLine(result.ToJsonString(Indented));
@@ -167,6 +172,98 @@ static class TileCommands
             ["findings"] = Findings(findings, true),
             ["note"] = "validate-tilemap checks the kit inputs around the tile map too",
         };
+    }
+
+    private static string HexPath(ProjectPaths paths, Args a) => a.Option("--hex") ?? MapHexEditor.KitPath(paths);
+
+    /// <summary>tiles-logic: where the tile map and map.hex disagree about sea, coast and rivers.</summary>
+    private static JsonNode Logic(TileMapEditor editor, ProjectPaths paths, Args a)
+    {
+        var limit = int.Parse(a.Option("--limit") ?? "40");
+        var found = TileLogicCheck.Find(editor.Load(), LogicMap.Read(HexPath(paths, a)));
+        return new JsonObject
+        {
+            ["tile_map"] = editor.TileMapPath, ["map_hex"] = HexPath(paths, a),
+            ["errors"] = found.Count(e => e.Severity == TileMapFinding.Error), ["warnings"] = found.Count(e => e.Severity == TileMapFinding.Warning),
+            ["codes"] = new JsonArray(found.GroupBy(e => e.Code).Select(g => (JsonNode)new JsonObject
+            {
+                ["code"] = g.Key, ["severity"] = g.First().Severity, ["count"] = g.Count(), ["advice"] = g.First().Advice,
+                ["hexes"] = new JsonArray(g.Take(limit).Select(e => (JsonNode)new JsonArray(e.Col, e.Row, e.Message)).ToArray()),
+            }).ToArray()),
+        };
+    }
+
+    /// <summary>tiles-sync --from map.hex|picture [--at c,r | --rect c0,r0,c1,r1] [--only code,..]: makes the two agree on the differing
+    /// hexes: the patch around one hex, a rectangle, or the whole map. From map.hex it repaints tile_map.png and looks for new
+    /// holes; from the picture it changes map.hex. Both are journaled.</summary>
+    private static JsonNode Sync(TileMapEditor editor, ProjectPaths paths, Args a)
+    {
+        var from = a.Option("--from");
+        if (from is not ("map.hex" or "picture")) throw new ArgumentException("--from map.hex (repaint tile_map.png) or --from picture (change map.hex)");
+        var map = editor.Load();
+        var file = new MapHexEditor(paths, HexPath(paths, a));
+        var cells = a.Ints("--at") is [var c, var r] ? TileLogicSync.Patch(map, file.Map, r * map.Width + c) : TileLogicSync.Differing(map, file.Map);
+        if (a.Ints("--rect") is [var c0, var r0, var c1, var r1])
+            cells = cells.Where(i => i % map.Width >= c0 && i % map.Width <= c1 && i / map.Width >= r0 && i / map.Width <= r1).ToList();
+        if (a.Option("--only")?.Split(',') is { } only)
+        {
+            var codes = only.Select(x => x.StartsWith(TileLogicCheck.Prefix, StringComparison.Ordinal) ? x : TileLogicCheck.Prefix + x).ToHashSet();
+            var errors = TileLogicCheck.Find(map, file.Map).Where(e => codes.Contains(e.Code));
+            cells = cells.Intersect(TileLogicSync.CellsOf(map, file.Map, errors)).ToList();
+        }
+        if (cells.Count == 0) return new JsonObject { ["differing"] = 0, ["note"] = "nothing differs there" };
+
+        if (from == "map.hex")
+        {
+            var paint = TileLogicSync.FromLogic(map, file.Map, cells);
+            var o = (JsonObject)EditResultJson(editor, paths, a, editor.Edit(TileAutoRepair.PaintOps(map, paint.Changed, paint.Colours),
+                a.Option("--label") ?? "tiles-sync from map.hex", a.Flag("--dry-run"), a.Flag("--force"), allowWarnings: a.Flag("--allow-warnings")));
+            o.Remove("results");
+            o["differing"] = cells.Count;
+            o["next"] = "run tiles-simulate: a repainted coast can open holes (tiles-repair closes them)";
+            return o;
+        }
+
+        var before = file.Check().Open.ToDictionary(f => f.Code, f => f.Count);
+        var edited = new LogicMap(file.Map.ToBytes());
+        var edit = TileLogicSync.ToLogic(map, edited, cells);
+        var worse = file.Check(edited).Open.Where(f => f.Count > before.GetValueOrDefault(f.Code)).ToList();
+        var write = edit.Changed.Count > 0 && !a.Flag("--dry-run");
+        if (write) file.Save(a.Option("--label") ?? $"tiles-sync from the picture: {edit.Changed.Count} hexes", edited);
+        return new JsonObject
+        {
+            ["written"] = write, ["map_hex"] = file.Path, ["differing"] = cells.Count, ["changed"] = edit.Changed.Count,
+            ["skipped"] = new JsonArray(edit.Skipped.Select(s => (JsonNode)new JsonArray(s.Cell % map.Width, s.Cell / map.Width, s.Why)).ToArray()),
+            ["map_check_worse"] = new JsonArray(worse.Select(f => (JsonNode)$"{f.Code} {f.Name}: {before.GetValueOrDefault(f.Code)} -> {f.Count}").ToArray()),
+            ["next"] = "map-check --undo takes it back; build pathfinding, map data, lookup and startpos again",
+        };
+    }
+
+    /// <summary>tiles-repair: repaints the coast (with --allow-river-changes also rivers) until BOB's tile matching has no
+    /// hole, as one journaled edit. Holes and progress go to stderr while it runs (minutes on a large map).</summary>
+    private static JsonNode Repair(TileMapEditor editor, ProjectPaths paths, Args a)
+    {
+        var map = editor.Load();
+        var hex = HexPath(paths, a);
+        if (a.Option("--hex") is not null && !File.Exists(hex)) throw new FileNotFoundException($"{hex} not found");
+        var logic = File.Exists(hex) ? LogicMap.Read(hex) : null;
+        var sameSize = logic is not null && logic.W == map.Width && logic.H == map.Height;
+        var result = new TileAutoRepair(map, editor.Database, editor.Climate(map),
+            TileMapValidator.VanillaCoasts(TileMapValidator.DefaultVanillaTileMap(paths), editor.Database), TileAutoRepair.Locks(map, logic))
+        {
+            AllowRiverEdits = a.Flag("--allow-river-changes"), Log = Console.Error.WriteLine,
+        }.Run();
+        var ops = TileAutoRepair.PaintOps(map, result.Changed, result.Colours);
+        var o = (JsonObject)EditResultJson(editor, paths, a, editor.Edit(ops, a.Option("--label") ?? "tiles-repair", a.Flag("--dry-run"), a.Flag("--force"), allowWarnings: true));
+        o.Remove("results");
+        o["map_hex"] = sameSize ? hex : "none of this size: only the painted roads and rivers were kept in place";
+        o["holes_left"] = new JsonArray(result.Holes.Select(Hex).ToArray());
+        o["bad_river_tiles_left"] = new JsonArray(result.BadRiverTiles.Select(Hex).ToArray());
+        o["river_hexes_changed"] = result.RiverHexes.Count;
+        o["next"] = "run tiles-logic: map.hex has to follow where the repair moved the coast";
+        return o;
+
+        JsonNode Hex(int i) => new JsonArray(i % map.Width, i / map.Width);
     }
 
     private static JsonNode Preview(TileMapEditor editor, ProjectPaths paths, Args a)
@@ -376,7 +473,7 @@ static class TileCommands
     /// <summary>"--name value" options, "--flag" switches and positional arguments.</summary>
     private sealed class Args(IEnumerable<string> raw)
     {
-        private static readonly string[] Flags = ["--force", "--dry-run", "--allow-warnings", "--preview", "--edits", "--issues", "--simulate", "--all", "--fast"];
+        private static readonly string[] Flags = ["--force", "--dry-run", "--allow-warnings", "--preview", "--edits", "--issues", "--simulate", "--all", "--fast", "--allow-river-changes"];
         private readonly List<string> _a = raw.ToList();
 
         public string? Option(string name)
