@@ -107,7 +107,7 @@ public sealed class EsfTree
         {
             p++;
             var n = Uleb(_b, ref p);
-            var arr = new EsfArray(t, _b.AsSpan(p, n).ToArray());
+            var arr = new EsfArray(t, _b.AsSpan(p, n).ToArray(), p);
             p += n;
             return arr;
         }
@@ -158,10 +158,12 @@ public sealed class EsfRecord(string name, int version, bool nested) : EsfNode
     public List<EsfValue> Values => Children.OfType<EsfValue>().ToList();
 }
 
-public sealed class EsfArray(byte type, byte[] data) : EsfNode
+public sealed class EsfArray(byte type, byte[] data, int offset = -1) : EsfNode
 {
     public byte Type { get; } = type;
     public byte[] Data { get; } = data;
+    /// <summary>File offset of <see cref="Data"/> (for same-size in-place patches), -1 if unknown.</summary>
+    public int Offset { get; } = offset;
 
     public ushort[] U16s()
     {

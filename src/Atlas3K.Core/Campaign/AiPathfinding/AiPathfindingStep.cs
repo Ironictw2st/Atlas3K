@@ -36,6 +36,8 @@ public sealed class AiPathfindingStep : ICampaignBuildStep
         var written = new List<string>();
         var ppd = PathfindingPpd.Read(Input(ctx, "pathfinding.ppd")!);
         var regions = MapDataRegions.Read(Input(ctx, "map_data.esf")!);
+        if (regions.Problem is { } problem) throw new InvalidDataException(problem);
+        if (regions.ExtendedNote is { } extended) notes.Add(extended);
         var settings = DbSettings(ctx.Paths, notes);
         ctx.Log($"grid {ppd.Width}x{ppd.Height}, {regions.Regions.Count} region slots, road {settings.RoadCost}, beach {settings.LandToSeaCost}/{settings.SeaToLandCost}");
         var grid = new CampaignPathGrid(ppd, regions, settings);

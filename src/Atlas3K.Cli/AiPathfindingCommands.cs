@@ -13,7 +13,7 @@ using Atlas3K.Formats.Maps;
 /// </summary>
 static class AiPathfindingCommands
 {
-    public static readonly HashSet<string> Names = ["hlp-spd"];
+    public static readonly HashSet<string> Names = ["hlp-spd", "map-data-reencode"];
 
     static string? Option(string[] a, string name)
     {
@@ -31,6 +31,7 @@ static class AiPathfindingCommands
 
     public static int Run(ProjectPaths paths, string command, string[] a)
     {
+        if (command == "map-data-reencode") return Reencode(a);
         var inDir = Option(a, "--in") ?? paths.AkWorkingCampaignMapDir;
         var outDir = Option(a, "--out");
         var compare = Option(a, "--compare");
@@ -39,6 +40,14 @@ static class AiPathfindingCommands
         var sw = Stopwatch.StartNew();
         var ppd = PathfindingPpd.Read(Path.Combine(inDir, "pathfinding.ppd"));
         var regions = MapDataRegions.Read(Path.Combine(inDir, "map_data.esf"));
+        if (regions.Problem is { } problem) { Console.Error.WriteLine(problem); return 1; }
+        // the layout comes from the file; the option only says what the caller expects
+        if (Option(a, "--region-bits") is { } want && int.Parse(want) != regions.RegionBits)
+        {
+            Console.Error.WriteLine($"map_data.esf is in the {regions.RegionBits}-bit layout, not {want} (map-data-reencode converts it)");
+            return 1;
+        }
+        if (regions.ExtendedNote is { } extended) Console.WriteLine(extended);
         var settings = AiPathfindingStep.DbSettings(paths);
         Console.WriteLine($"read {ppd.Width}x{ppd.Height}, {regions.Regions.Count} regions in {sw.Elapsed.TotalSeconds:F2} s; road {settings.RoadCost} beach {settings.LandToSeaCost}/{settings.SeaToLandCost}");
         var ts = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -96,6 +105,62 @@ static class AiPathfindingCommands
             }
         }
         return exit;
+    }
+
+    /// <summary>
+    /// map-data-reencode &lt;map_data.esf&gt;: which layout the file is in. With &lt;out&gt; [--bits 10|9]: writes it in the
+    /// other layout (<see cref="MapDataLayout"/>). --list prints every array with its record path, --dump &lt;dir&gt; writes
+    /// them raw (research: does anything else hold area indices?).
+    /// </summary>
+    static int Reencode(string[] a)
+    {
+        var files = a.Where((x, i) => !x.StartsWith("--") && (i == 0 || a[i - 1] is not ("--bits" or "--dump"))).ToList();
+        if (files.Count == 0) { Console.Error.WriteLine("map-data-reencode <map_data.esf> [<out>] [--bits 10|9]"); return 2; }
+        var bytes = File.ReadAllBytes(files[0]);
+        if (a.Contains("--list") || a.Contains("--dump")) return ListArrays(bytes, Option(a, "--dump"));
+        try
+        {
+            if (files.Count == 1)
+            {
+                var m = MapDataRegions.Read(EsfTree.Read(bytes));
+                Console.WriteLine($"{m.Regions.Count} regions, {m.RegionBits}-bit layout (room for {MapDataRegions.MaxRegions(m.RegionBits)}), " +
+                                  $"most separate pieces in one region: {m.Regions.Max(r => r.Areas.Count)}");
+                if (m.ExtendedNote is { } note) Console.WriteLine(note);
+                if (m.Problem is { } problem) { Console.Error.WriteLine(problem); return 1; }
+                return 0;
+            }
+            var r = MapDataLayout.Convert(bytes, int.Parse(Option(a, "--bits") ?? "10"));
+            File.WriteAllBytes(files[1], r.Bytes);
+            Console.WriteLine($"{r.Regions} regions, {r.FromBits} -> {r.ToBits} bits: {r.Values:N0} area numbers ({r.Changed:N0} changed), " +
+                              $"{r.LinkArrays} link arrays -> {files[1]}");
+            Console.WriteLine("hlp_data.esf holds area numbers too: rebuild it from this file (hlp-spd), and never mix files of both layouts");
+            return 0;
+        }
+        catch (InvalidDataException e) { Console.Error.WriteLine(e.Message); return 1; }
+    }
+
+    static int ListArrays(byte[] bytes, string? dumpDir)
+    {
+        var tree = EsfTree.Read(bytes);
+        var arrays = new List<(string Path, EsfArray Array)>();
+        void Walk(EsfRecord r, string path)
+        {
+            foreach (var c in r.Groups.SelectMany(g => g))
+                if (c is EsfRecord sub) Walk(sub, path + "/" + sub.Name);
+                else if (c is EsfArray arr) arrays.Add((path, arr));
+        }
+        Walk(tree.Root, tree.Root.Name);
+        if (dumpDir is not null)
+        {
+            Directory.CreateDirectory(dumpDir);
+            for (var i = 0; i < arrays.Count; i++)
+                File.WriteAllBytes(Path.Combine(dumpDir, $"{i:D5}_{arrays[i].Path.Replace('/', '.')}_{arrays[i].Array.Type:x2}.bin"), arrays[i].Array.Data);
+            return 0;
+        }
+        foreach (var grp in arrays.GroupBy(x => (x.Path, x.Array.Type)))
+            Console.WriteLine($"{grp.Key.Path}  type 0x{grp.Key.Type:x2}  {grp.Count()} arrays, {grp.Sum(x => x.Array.Data.Length):N0} bytes; first: " +
+                              string.Join(" ", grp.First().Array.Data.Length % 2 == 0 ? grp.First().Array.U16s().Take(12) : []));
+        return 0;
     }
 }
 

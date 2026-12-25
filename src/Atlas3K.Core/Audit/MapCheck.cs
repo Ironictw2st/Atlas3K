@@ -24,12 +24,12 @@ public sealed partial class MapCheck(LogicMap map)
         new("A2", Level.Error, "The map is wider than 2048 hexes", "The height map (8 pixels per hex) is over the 16384 pixels a graphics card takes.", "Make the map narrower."),
         new("A3", Level.Warning, "The map has the name of a CA map", "Building or exporting replaces CA's files.", "Unless you mean to replace CA's map, give it a new name in CAIME."),
         new("B1", Level.Error, "Hexes without a region", "The files after map.hex cannot be built.", "Single hexes: the repair gives them to the nearest region. Large areas: paint the region layer first.", d => d.FixNoRegion()),
-        new("B2", Level.Warning, "More than 511 regions", "The usual tools write wrong region numbers above 511.", "Keep land and sea regions together at 511, or write map data, pathfinding and lookup in the same larger format."),
+        new("B2", Level.Warning, "More than 511 regions", "The normal game and CA's tools stop at 511: map data cannot be built, or the AI plans with the wrong regions.", "Keep land and sea regions together at 511, or build the map for the Script Extender's 1023-region mode (docs/REGION_LIMIT_HANDOFF.md)."),
         new("B3", Level.Error, "More than 1023 regions", "The region number does not fit.", "Merge regions."),
         new("B4", Level.Error, "Regions in the list that are not on the map", "The list and the map do not match.", "Delete them from CAIME's region list, or paint them."),
         new("B5", Level.Error, "Land hexes in a sea region", "The hex belongs to the wrong kind of region.", "The repair gives them to the nearest land region.", d => d.FixRegionKind(false)),
         new("B6", Level.Error, "Sea hexes in a land region", "The hex belongs to the wrong kind of region.", "The repair gives them to the nearest sea region.", d => d.FixRegionKind(true)),
-        new("B7", Level.Warning, "A region in more than 63 pieces", "CA's pathfinding build can fail on it.", "Remove small patches, or split the region."),
+        new("B7", Level.Warning, "A region in more than 63 pieces", "CA's pathfinding build can fail on it. A map with more than 511 regions cannot be built with it at all.", "Remove small patches, or split the region."),
         new("B8", Level.Warning, "A walkable piece of more than 2500 hexes", "Finding a route is slow there.", "Split large wilderness into several regions."),
         new("B11", Level.Warning, "The regions are not in alphabetical order", "CAIME sorts them when it opens the map; the region numbers then no longer match pathfinding, map data, lookup and startpos.",
             "The repair sorts them as in CA's map. Build all of those files again afterwards.", d => { d._m.SortRegions(); return 1; }, false),
@@ -107,11 +107,11 @@ public sealed partial class MapCheck(LogicMap map)
     private void Add(string code, IEnumerable<int> at, string detail = "") => Add(code, at.Select(i => (i, "")), detail);
     private void Add(string code, bool broken, string detail = "") => Add(code, broken ? 1 : 0, [], detail);
 
-    private void Add(string code, int count, List<(int Cell, string Note)> at, string detail)
+    private void Add(string code, int count, List<(int Cell, string Note)> at, string detail, Level? level = null)
     {
         var rule = Rules.First(r => r.Code == code);
         var canFix = count > 0 && rule.Fix is not null && at.Count > 0;
-        _found.Add(new Finding(code, rule.Name, count > 0 ? rule.Level : Level.Passed, count, at, rule.Effect, rule.HowTo, canFix, canFix && rule.InFixAll, detail));
+        _found.Add(new Finding(code, rule.Name, count > 0 ? level ?? rule.Level : Level.Passed, count, at, rule.Effect, rule.HowTo, canFix, canFix && rule.InFixAll, detail));
     }
 
     private void CheckRegions()
@@ -151,7 +151,9 @@ public sealed partial class MapCheck(LogicMap map)
             if (InRange(_m.Region[i])) pieces[_m.Region[i]]++;
             if (size[piece[i]] > 2500 && _m.Terr[i] == LogicMap.Land && _m.Imp[i] == 0) large.Add((i, $"{_m.RegionName(_m.Region[i])}: {size[piece[i]]} hexes"));
         }
-        Add("B7", Enumerable.Range(0, all).Where(r => pieces[r] > 63).Select(r => (first[r], $"{_m.RegionName(r)}: {pieces[r]} pieces")), $"at most {pieces.Max()}");
+        // the 1023-region layout has room for 63 pieces, CA's own for 127
+        var split = Enumerable.Range(0, all).Where(r => pieces[r] > 63).Select(r => (first[r], $"{_m.RegionName(r)}: {pieces[r]} pieces")).ToList();
+        Add("B7", split.Count, split, $"at most {pieces.Max()}", all > 511 ? Level.Error : null);
         Add("B8", large);
 
         var home = _towns.Select(t => t.Where(i => !Port(i)).Select(i => _m.Region[i]).DefaultIfEmpty(-1).Last()).ToArray();

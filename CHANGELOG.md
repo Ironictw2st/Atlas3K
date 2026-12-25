@@ -28,6 +28,13 @@
 - The tile-map check works without CA's own tile map in the kit, using a built-in list of CA's patterns.
 - Map audit no longer reports townless wasteland regions, or port towns on beach hexes.
 - Compiled map files are also found in the kit's `working_data` folder.
+- **Experimental: maps with more than 511 regions** (up to 1023). CA's `map_data.esf` has room for 511; a 10-bit layout
+  holds more, and the game reads it with the Script Extender's `map_region_bits=10`.
+  - The *hlp_spd* build step and `hlp-spd` find the layout from the file and build matching AI data. A file with more
+    regions than its layout holds, or with broken area numbers, now stops the step with the reason.
+  - `map-data-reencode <map_data.esf>` shows the layout and the region count; with an output file it converts between both.
+  - At most 63 separate pieces per region in the 10-bit layout. How to make such a map: `docs/REGION_LIMIT_HANDOFF.md`.
+- The *rivers* step no longer refuses a map without rivers.
 
 ## 0.1.0-alpha.7 (2026-12-11)
 
