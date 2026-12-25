@@ -13,7 +13,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
 | test520 | 456 land + 64 sea | 10-bit | loads; the AI ran to turn 5 |
 | test520 land-only | 520 land | 10-bit | loads; the AI ran to turn 5 |
 | test1k | 864 land + 96 sea, 6 regions with 3 enclaves each | 10-bit | loads; the AI ran to turn 7; save, full restart and reload all worked |
-| regions1024 (real map) | the 190E map split into 896 land + 119 sea | 10-bit | 23 turns in two campaigns, sieges, save and load in one session; see [the recipe and results](../research/regions1024/README.md) |
+| regions1024 (real map) | the 190E map split into 896 land + 119 sea | 10-bit | 23 turns in two campaigns, sieges, trade, save, full restart and reload all worked; see [the recipe and results](../research/regions1024/README.md) |
 
 - **How they were tested.** Each test pack repoints the vanilla grand campaign (`3k_main_campaign_map`) at a generated flat map called `3k_test512_map`. It uses vanilla's 892×702 hex grid and world size. Cao Cao (the player) has one province and 8 AI factions have one each. The game was run with the Script Extender (SE) `map-extended` build injected, and turns were ended with the AI playing.
 - **Atlas3K pieces in this repo:**
@@ -34,7 +34,7 @@ This is for whoever picks up the "more than 511 regions" work in Total War: THRE
   - **Multiplayer:** not tested. `map_region_bits` is part of the SE's multiplayer version lock, so both players need the same value.
 - **More than one area per region past slot 511** has only been tested through the 6 enclave regions on test1k.
 - **The CA builder patch** has only been tested with these flat maps.
-- **Shipping:** the SE `map-extended` branch isn't merged into an SE release.
+- **Shipping:** the 10-bit patch is on the SE branch `feat/map-regions` (on 0.50.0-beta.3), which isn't in an SE release yet.
 
 ## 3. Build and run from a clean clone
 
@@ -143,15 +143,14 @@ The scripts and helpers are all in the repo. These aren't, because they're CA's 
 
 ## 7. Next steps, in priority order
 
-1. **Finish the real-map test** (`research/regions1024`). Done: startpos, new campaign, 17 AI turns, sieges, save and load in one session.
-   - *Acceptance:* save → full restart → load works; trade between factions past slot 511 works.
+1. **Real-map test** (`research/regions1024`): done, 25 December 2026. Startpos, new campaign, 17 AI turns, sieges, trade, and save → full restart → load all work.
 2. **Run a 9-bit control on the same real map at ≤511 regions.**
    - *Acceptance:* with the 10-bit re-encode and `map_region_bits=10`, spawn locations, adjacency and turn-1 AI moves match the 9-bit run.
 3. **Test multiplayer.**
    - *Acceptance:* two clients with `map_region_bits=10` join and play 5 turns. A client at 9 bits is refused by the version lock.
 4. **Regions with many areas past slot 511** (islands, enclaves).
    - *Acceptance:* a region with more than 10 areas at a slot of 600 or above can be owned, besieged and traded, and is pathed by the AI.
-5. **Release the SE `map-extended` branch** and document the cfg for players.
+5. **Release the SE branch `feat/map-regions`** and document the cfg for players.
    - *Acceptance:* a public SE release, and a player can load the map with only the released DLL and cfg.
 6. **Run test512 end to end on a fresh machine.** The helpers are in the repo and the paths are environment variables, but this has only been run on the original PC.
    - *Acceptance:* `build.sh gen install caime native pack` runs with only the tools in section 3 and the files in section 6.

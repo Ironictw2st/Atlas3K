@@ -39,11 +39,12 @@ A copy of the 190E map (1960x1211 hexes) split into 1015 regions, `first`, so ne
 | Neighbours | all 1088 pairs the game lists touch on the map |
 | AI | 189 towns had changed owner by turn 12, 188 of them past slot 511 |
 | Player siege | a town at slot 820: siege battle loads, won, town occupied; the AI took it back later |
-| Save and load | works within one session |
+| Save and load | works within one session and after a full restart of the game: a turn 17 save came back with every region position and neighbour unchanged, all 950 characters in the right region, and the AI turn ran on |
+| Trade | 38 factions had trade routes with income on turn 17, among them capitals at slots 548 to 886 |
 
 `verify_positions.py` does the position and neighbour checks.
 
-**Still open:** save, full restart and load on this map (this worked on the flat 960-region map); trade; multiplayer. The region
+**Still open:** multiplayer, and turn times next to the normal 505-region map. The region
 lookup texture was not rebuilt, so hovering over a new region shows the name of the region it was cut from.
 
 **A region without a town is missing from the script's region list,** and a character standing in one has no region
